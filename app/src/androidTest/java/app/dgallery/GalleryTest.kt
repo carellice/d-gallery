@@ -1,0 +1,35 @@
+package app.dgallery
+
+import android.net.Uri
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+class GalleryTest {
+    @get:Rule val compose = createComposeRule()
+
+    private val photo = Media("i1", Uri.EMPTY, "Sole", false, 1704196800000L, "1",
+        "Viaggi", 1000, 1000, 100, 0, "image/jpeg")
+    private val video = photo.copy(key = "v1", video = true, name = "Mare", duration = 71000, mime = "video/mp4")
+    private val old = photo.copy(key = "i2", date = photo.date - 86400000L, bucket = "Camera")
+    private val list = listOf(photo, video, old)
+
+    @Test fun daysAndFilters() {
+        assertEquals(listOf(2, 1), timeline(list, null, "", 0).sections.map { it.count })
+        assertEquals(listOf(video), timeline(list, null, "viAGGi", 2).list)
+        assertEquals(listOf(old), timeline(list, setOf("i2"), "gennaio", 1).list)
+        assertTrue(timeline(list, null, "mare", 1).sections.isEmpty())
+        assertEquals("1:11", MediaStoreRepo.duration(video.duration))
+    }
+
+    @Test fun doubleTapAndDismiss() {
+        var closed = false
+        compose.setContent { Photo(photo, true, {}, {}, { closed = true }) }
+        compose.onNode(hasStateDescription("Intera")).performTouchInput { doubleClick() }
+        compose.onNode(hasStateDescription("Ingrandita")).performTouchInput { doubleClick() }
+        compose.onNode(hasStateDescription("Intera")).performTouchInput { swipeDown() }
+        compose.runOnIdle { assertTrue(closed) }
+    }
+}

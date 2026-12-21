@@ -1,6 +1,7 @@
 package app.dgallery
 
 import android.app.RecoverableSecurityException
+import androidx.compose.ui.graphics.TransformOrigin
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -15,7 +16,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.geometry.Rect
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -23,70 +23,98 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Visore aperto: l'elenco da sfogliare, da dove si parte e il riquadro della miniatura da cui si "apre". */
-data class ViewerState(val items: List<Media>, val start: Int, val origin: Rect?)
+data class Route(val tab: Int = 0, val folder: String? = null)
+data class ViewerState(val items: List<Media>, val start: Int, val origin: TransformOrigin = TransformOrigin.Center)
 
-/** Stato dell'app: libreria, schede, selezione, visore, preferiti, aggiornamenti. */
 class Hub(private val context: Context, private val scope: CoroutineScope) {
     private val prefs = context.getSharedPreferences("dgallery", Context.MODE_PRIVATE)
-
-    var all by mutableStateOf<List<Media>>(emptyList()); private set
-    var albums by mutableStateOf<List<Album>>(emptyList()); private set
-    var memories by mutableStateOf<List<Memory>>(emptyList()); private set
-    var loaded by mutableStateOf(false); private set
-    var granted by mutableStateOf(false)
-    var partial by mutableStateOf(false)
-
-    var tab by mutableIntStateOf(0)
+    var route by mutableStateOf(Route())
     var filter by mutableIntStateOf(0)
-    var columns by mutableIntStateOf(prefs.getInt("columns", 4))
-    var album by mutableStateOf<Album?>(null)
+    var query by mutableStateOf("")
+    var searching by mutableStateOf(false)
+    var all by mutableStateOf<List<Media>>(emptyList())
+    var albums by mutableStateOf<List<Album>>(emptyList())
+    var loaded by mutableStateOf(false)
+    var failed by mutableStateOf(false)
+    var photos by mutableStateOf(false)
+    var clips by mutableStateOf(false)
+    var partial by mutableStateOf(false)
+    val granted get() = photos || clips
+    var columns by mutableIntStateOf(prefs.getInt("columns", 3).coerceIn(2, 6))
     var viewer by mutableStateOf<ViewerState?>(null)
-    /** Il visore sta facendo l'animazione di chiusura: alla fine mette viewer a null. */
-    var viewerClosing by mutableStateOf(false)
     var selection by mutableStateOf<Set<String>>(emptySet())
-    var favorites by mutableStateOf(prefs.getStringSet("favorites", emptySet())!!.toSet()); private set
+    var favorites by mutableStateOf(prefs.getStringSet("favorites", emptySet())!!.toSet())
     var infoOpen by mutableStateOf(false)
     var toast by mutableStateOf<String?>(null)
     var update by mutableStateOf<UpdateState>(UpdateState.Idle)
-
-    /** Richiesta di sistema da mostrare (cestino o eliminazione): la lancia l'activity. */
+    var confirm by mutableStateOf<List<Media>>(emptyList())
     var pendingRequest by mutableStateOf<IntentSender?>(null)
-    private var pendingDelete: Set<String> = emptySet()
+    private var retry = emptyList<Media>()
 
-    /** Dove sta ogni miniatura sullo schermo, per far partire e tornare il visore da lì. */
-    val tiles = HashMap<String, Rect>()
+    fun navigate(next: Route) {
+        selection = emptySet()
+        query = ""
+        searching = false
+        filter = 0
+        route = next
+    }
+
+    fun back() {
+        when {
+            viewer != null -> viewer = null
+            selection.isNotEmpty() -> selection = emptySet()
+            searching -> { searching = false; query = "" }
+            route.folder != null -> navigate(Route(1))
+            else -> navigate(Route())
+        }
+    }
 
     private var loadJob: Job? = null
     private val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
-        override fun onChange(selfChange: Boolean) = reload(debounce = true)
+        override fun onChange(selfChange: Boolean) = reload(true)
     }
 
     fun start() {
         context.contentResolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, observer)
         context.contentResolver.registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, observer)
-        reload()
     }
 
     fun stop() = context.contentResolver.unregisterContentObserver(observer)
 
     fun reload(debounce: Boolean = false) {
-        if (!granted) return
         loadJob?.cancel()
+        if (!granted) {
+            all = emptyList()
+            albums = emptyList()
+            viewer = null
+            loaded = false
+            navigate(Route())
+            return
+        }
+        val allowedImages = photos
+        val allowedVideos = clips
         loadJob = scope.launch {
-            if (debounce) delay(600)
-            val items = withContext(Dispatchers.IO) { MediaStoreRepo.load(context) }
-            val alb = withContext(Dispatchers.Default) { MediaStoreRepo.albums(items) }
-            val mem = withContext(Dispatchers.Default) { MediaStoreRepo.memories(items) }
-            all = items
-            albums = alb
-            memories = mem
-            album = album?.let { a -> alb.firstOrNull { it.id == a.id } }
-            val keys = items.mapTo(HashSet()) { it.key }
-            selection = selection.filterTo(HashSet()) { it in keys }
-            viewer = viewer?.let { v ->
-                val left = v.items.filter { it.key in keys }
-                if (left.isEmpty()) null else v.copy(items = left, start = v.start.coerceAtMost(left.lastIndex))
+            if (debounce) delay(350)
+            try {
+                val (items, folders, keys) = withContext(Dispatchers.IO) {
+                    val list = MediaStoreRepo.load(context, allowedImages, allowedVideos)
+                    Triple(list, MediaStoreRepo.albums(list), list.mapTo(HashSet()) { it.key })
+                }
+                all = items
+                albums = folders
+                selection = selection.intersect(keys)
+                viewer = viewer?.let { state ->
+                    val left = state.items.filter { it.key in keys }
+                    if (left.isEmpty()) null else state.copy(items = left, start = state.start.coerceAtMost(left.lastIndex))
+                }
+                failed = false
+            } catch (cancel: kotlinx.coroutines.CancellationException) {
+                throw cancel
+            } catch (_: Exception) {
+                all = emptyList()
+                albums = emptyList()
+                viewer = null
+                failed = true
             }
             loaded = true
         }
@@ -104,10 +132,6 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         favorites = if (allFav) favorites - items.map { it.key }.toSet() else favorites + items.map { it.key }
         prefs.edit().putStringSet("favorites", favorites).apply()
         toast = if (allFav) "Tolto dai preferiti" else "Aggiunto ai preferiti"
-    }
-
-    fun open(items: List<Media>, index: Int, fromTile: Boolean = true) {
-        viewer = ViewerState(items, index, if (fromTile) tiles[items[index].key] else null)
     }
 
     fun toggleSelect(m: Media) {
@@ -129,49 +153,49 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         send.type = type
         send.clipData = ClipData.newRawUri("", uris[0]).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
         send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        context.startActivity(Intent.createChooser(send, "Condividi").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        runCatching { context.startActivity(Intent.createChooser(send, "Condividi").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { toast = "Condivisione non riuscita" }
     }
 
-    /** Elimina: da Android 11 sposta nel cestino di sistema, prima chiede conferma e cancella. */
     fun delete(items: List<Media>) {
+        confirm = emptyList()
         if (items.isEmpty()) return
-        pendingDelete = items.mapTo(HashSet()) { it.key }
+        val resolver = context.contentResolver
         if (Build.VERSION.SDK_INT >= 30) {
-            pendingRequest = MediaStore.createTrashRequest(context.contentResolver, items.map { it.uri }, true).intentSender
+            try {
+                pendingRequest = MediaStore.createTrashRequest(resolver, items.map { it.uri }, true).intentSender
+            } catch (_: Exception) {
+                toast = "Impossibile spostare nel cestino. Prova con meno elementi."
+            }
             return
         }
         scope.launch {
-            val blocked = withContext(Dispatchers.IO) {
-                var need: IntentSender? = null
-                for (m in items) {
-                    try {
-                        context.contentResolver.delete(m.uri, null, null)
-                    } catch (e: SecurityException) {
-                        // Android 10: i file di altre app chiedono il permesso uno alla volta.
-                        if (Build.VERSION.SDK_INT >= 29 && e is RecoverableSecurityException) {
-                            need = e.userAction.actionIntent.intentSender
-                            break
-                        }
-                    }
+            for ((index, item) in items.withIndex()) {
+                try {
+                    check(withContext(Dispatchers.IO) { resolver.delete(item.uri, null, null) } > 0)
+                } catch (e: Exception) {
+                    if (Build.VERSION.SDK_INT == 29 && e is RecoverableSecurityException) {
+                        retry = items.drop(index)
+                        pendingRequest = e.userAction.actionIntent.intentSender
+                    } else toast = "Eliminazione interrotta"
+                    reload()
+                    return@launch
                 }
-                need
             }
-            if (blocked != null) pendingRequest = blocked else afterDelete(true)
+            afterDelete(true)
         }
     }
 
     fun afterDelete(ok: Boolean) {
         pendingRequest = null
+        val remaining = retry
+        retry = emptyList()
+        if (ok && remaining.isNotEmpty()) return delete(remaining)
         if (ok) {
+            selection = emptySet()
+            viewer = null
             toast = if (Build.VERSION.SDK_INT >= 30) "Spostato nel cestino" else "Eliminato"
-            selection = selection - pendingDelete
-            viewer = viewer?.let { v ->
-                val left = v.items.filter { it.key !in pendingDelete }
-                if (left.isEmpty()) null else v.copy(items = left)
-            }
-            reload()
         }
-        pendingDelete = emptySet()
+        reload()
     }
 
     fun checkUpdate(silent: Boolean) {
@@ -203,16 +227,4 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         } else Updater.install(context, file)
     }
 
-    /** Indietro: chiude il livello più in alto. Restituisce false se non c'era niente da chiudere. */
-    fun back(): Boolean {
-        when {
-            viewer != null -> viewerClosing = true
-            infoOpen -> infoOpen = false
-            selection.isNotEmpty() -> selection = emptySet()
-            album != null -> album = null
-            tab != 0 -> tab = 0
-            else -> return false
-        }
-        return true
-    }
 }

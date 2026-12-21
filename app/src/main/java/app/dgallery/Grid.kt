@@ -1,304 +1,221 @@
 package app.dgallery
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.calculateZoom
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyGridScope
-import androidx.compose.foundation.lazy.grid.LazyGridState
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.itemsIndexed
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.*
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Favorite
-import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material3.Icon
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
+import androidx.compose.material.icons.rounded.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import java.util.Calendar
-import kotlin.math.roundToInt
 
-private data class Section(val label: String, val items: List<Media>, val offset: Int)
+import androidx.compose.foundation.lazy.grid.*
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.layout.findRootCoordinates
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.time.YearMonth
 
-/** Raggruppa per giorno, o per mese quando le colonne sono tante. */
-private fun sections(items: List<Media>, byMonth: Boolean): List<Section> {
-    val cal = Calendar.getInstance()
-    val out = ArrayList<Section>()
-    var start = 0
-    var currentKey = -1
-    fun close(end: Int) {
-        if (end > start) {
-            val first = items[start]
-            val label = if (byMonth) MediaStoreRepo.monthLabel(first.date) else MediaStoreRepo.dayLabel(first.date)
-            out += Section(label, items.subList(start, end), start)
-        }
-    }
-    items.forEachIndexed { i, m ->
-        cal.timeInMillis = m.date
-        val key = cal.get(Calendar.YEAR) * 1000 + if (byMonth) cal.get(Calendar.MONTH) else cal.get(Calendar.DAY_OF_YEAR)
-        if (key != currentKey) {
-            close(i)
-            start = i
-            currentKey = key
-        }
-    }
-    close(items.size)
-    return out
-}
+private fun String.matchesText(q: String) = contains(q.trim(), ignoreCase = true)
 
-/**
- * Griglia di foto e video divisa per giorni. Due dita allargano o stringono le colonne,
- * la maniglia a destra scorre veloce mostrando la data.
- */
 @Composable
-fun MediaGrid(
-    hub: Hub,
-    items: List<Media>,
-    wide: Boolean,
-    modifier: Modifier = Modifier,
-    state: LazyGridState = rememberLazyGridState(),
-    top: PaddingValues = PaddingValues(0.dp),
-    header: LazyGridScope.() -> Unit = {},
-) {
-    val cols = (hub.columns + if (wide) 2 else 0).coerceIn(2, 9)
-    val byMonth = hub.columns >= 5
-    val groups = remember(items, byMonth) { sections(items, byMonth) }
-    // Etichetta di ogni posizione della griglia, per la bolla della maniglia.
-    val labels = remember(groups) {
-        buildList { groups.forEach { g -> add(g.label); repeat(g.items.size) { add(g.label) } } }
-    }
-    val gap by animateDpAsState(if (cols >= 6) 2.dp else 3.dp, label = "gap")
-    val corner by animateDpAsState(when { cols <= 2 -> 22.dp; cols == 3 -> 16.dp; cols == 4 -> 12.dp; else -> 6.dp }, label = "corner")
-    val haptic = LocalHapticFeedback.current
-    val selecting = hub.selection.isNotEmpty()
-
-    Box(modifier.fillMaxSize()) {
-        LazyVerticalGrid(
-            columns = GridCells.Fixed(cols),
-            state = state,
-            modifier = Modifier.fillMaxSize().pinchColumns(hub.columns) { hub.setCols(it); haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
-            contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = top.calculateTopPadding(), bottom = 140.dp),
-            horizontalArrangement = Arrangement.spacedBy(gap),
-            verticalArrangement = Arrangement.spacedBy(gap),
-        ) {
-            header()
-            groups.forEach { g ->
-                item(key = "h" + g.label + g.offset, span = { GridItemSpan(maxLineSpan) }, contentType = "header") {
-                    SectionHeader(g.label, g.items.size, Modifier.animateItem())
-                }
-                itemsIndexed(g.items, key = { _, m -> m.key }, contentType = { _, _ -> "tile" }) { i, m ->
-                    Tile(
-                        m, corner = corner, favorite = hub.isFavorite(m),
-                        selecting = selecting, selected = m.key in hub.selection,
-                        modifier = Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
-                            .onGloballyPositioned { hub.tiles[m.key] = it.boundsInRoot() },
-                        onClick = { if (selecting) hub.toggleSelect(m) else hub.open(items, g.offset + i) },
-                        onLongClick = { haptic.performHapticFeedback(HapticFeedbackType.LongPress); hub.toggleSelect(m) },
-                    )
-                }
-            }
-        }
-        if (items.size > 60) FastScroller(state, labels, Modifier.align(Alignment.CenterEnd).padding(top = top.calculateTopPadding()))
-    }
-}
-
-/** Due dita: allargando le miniature crescono (meno colonne), stringendo diventano di più. */
-private fun Modifier.pinchColumns(current: Int, onChange: (Int) -> Unit) = pointerInput(current) {
-    awaitEachGesture {
-        awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
-        var zoom = 1f
-        var done = false
-        do {
-            val event = awaitPointerEvent(PointerEventPass.Initial)
-            if (event.changes.size >= 2) {
-                zoom *= event.calculateZoom()
-                event.changes.forEach { it.consume() }
-                if (!done && (zoom > 1.25f || zoom < 0.8f)) {
-                    val next = (current + if (zoom > 1f) -1 else 1).coerceIn(2, 6)
-                    if (next != current) onChange(next)
-                    done = true
-                }
-            }
-        } while (event.changes.any { it.pressed })
+private fun Empty(h: Hub) {
+    Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center) {
+        val favorites = h.route.tab == 2 && h.query.isBlank() && h.filter == 0
+        Icon(if (favorites) Icons.Rounded.FavoriteBorder else Icons.Rounded.PhotoLibrary, null,
+            Modifier.size(54.dp), colors.primary)
+        Text(if (favorites) "Le tue preferite" else "Nessun elemento", Modifier.padding(12.dp),
+            fontFamily = book, fontSize = 23.sp)
+        if (h.filter != 0 || h.query.isNotEmpty()) TextButton({ h.filter = 0; h.query = "" }) { Text("Mostra tutto") }
+        else Text(if (favorites) "Tocca il cuore nel visore per ritrovarle qui." else "Qui appariranno le foto e i video del dispositivo.",
+            color = colors.onSurfaceVariant)
     }
 }
 
 @Composable
-private fun SectionHeader(label: String, count: Int, modifier: Modifier) {
-    Row(modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 22.dp, bottom = 8.dp), verticalAlignment = Alignment.Bottom) {
-        Text(label, style = Type.name.copy(fontSize = 17.sp, fontWeight = FontWeight.ExtraBold), modifier = Modifier.weight(1f))
-        Text("$count", style = Type.small.copy(color = Palette.faint))
-    }
-}
-
-@Composable
-fun Tile(
-    m: Media,
-    corner: androidx.compose.ui.unit.Dp,
-    favorite: Boolean,
-    selecting: Boolean,
-    selected: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-    onLongClick: () -> Unit,
-) {
-    val inset by animateFloatAsState(if (selected) 0.84f else 1f, spring(Spring.DampingRatioMediumBouncy, Spring.StiffnessMedium), label = "sel")
-    val enter = remember { Animatable(0f) }
-    LaunchedEffect(Unit) { enter.animateTo(1f, tween(380)) }
-    Box(
-        modifier.aspectRatio(1f)
-            .graphicsLayer { alpha = enter.value; val s = 0.88f + 0.12f * enter.value; scaleX = s; scaleY = s }
-            .bouncy(0.93f, onLongPress = onLongClick, onClick = onClick),
-    ) {
-        Box(
-            Modifier.fillMaxSize().graphicsLayer { scaleX = inset; scaleY = inset }
-                .clip(RoundedCornerShape(corner)).background(Palette.panel),
-        ) {
-            AsyncImage(m.uri, m.name, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
-            if (m.video) {
-                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.6f to Color.Transparent, 1f to Color(0x99000000))))
-                Row(Modifier.align(Alignment.BottomEnd).padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Rounded.PlayArrow, null, tint = Color.White, modifier = Modifier.size(14.dp))
-                    Text(MediaStoreRepo.duration(m.duration), style = Type.small.copy(color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold))
-                }
-            }
-            if (favorite) Icon(
-                Icons.Rounded.Favorite, null, tint = Palette.coral,
-                modifier = Modifier.align(Alignment.BottomStart).padding(6.dp).size(15.dp),
-            )
-        }
-        if (selected) Box(Modifier.fillMaxSize().graphicsLayer { scaleX = inset; scaleY = inset }
-            .border(2.5.dp, Palette.brand, RoundedCornerShape(corner)))
-        AnimatedVisibility(selecting, Modifier.align(Alignment.TopStart).padding(7.dp), enter = scaleIn() + fadeIn(), exit = scaleOut() + fadeOut()) {
-            Box(
-                Modifier.size(22.dp).clip(CircleShape)
-                    .then(if (selected) Modifier.background(Palette.brand) else Modifier.background(Color(0x55000000)).border(1.5.dp, Color.White, CircleShape)),
-                contentAlignment = Alignment.Center,
-            ) {
-                AnimatedVisibility(selected, enter = scaleIn(spring(0.4f)), exit = scaleOut()) {
-                    Icon(Icons.Rounded.Check, null, tint = Palette.ink, modifier = Modifier.size(15.dp))
-                }
-            }
+fun Folders(h: Hub) {
+    val folders = remember(h.albums, h.query) { h.albums.filter { it.name.matchesText(h.query) } }
+    val groups by produceState<List<List<Media>>?>(null, h.all) {
+        val source = h.all
+        value = withContext(Dispatchers.Default) {
+            source.filterNot { it.video }.groupBy { YearMonth.from(MediaStoreRepo.day(it.date)) }.values.take(12)
         }
     }
-}
-
-/** Maniglia di scorrimento veloce: appare mentre si scorre, si trascina, mostra il giorno. */
-@Composable
-private fun FastScroller(state: LazyGridState, labels: List<String>, modifier: Modifier) {
-    val scope = rememberCoroutineScope()
-    var dragging by remember { mutableStateOf(false) }
-    var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(state) {
-        snapshotFlow { state.isScrollInProgress }.collect { scrolling ->
-            if (scrolling) visible = true else { delay(1400); if (!dragging) visible = false }
-        }
-    }
-    val fraction by remember {
-        derivedStateOf {
-            val total = state.layoutInfo.totalItemsCount
-            if (total <= 1) 0f else state.firstVisibleItemIndex.toFloat() / (total - 1)
-        }
-    }
-    val alpha by animateFloatAsState(if (visible || dragging) 1f else 0f, label = "fs")
-    BoxWithConstraints(modifier.fillMaxHeight().width(240.dp).padding(vertical = 20.dp).padding(bottom = 120.dp).graphicsLayer { this.alpha = alpha }) {
-        val trackPx = with(LocalDensity.current) { (maxHeight - 48.dp).toPx() }
-        val thumbY = (fraction * trackPx).roundToInt()
-        // Solo la striscia sul bordo prende il dito, e solo quando la maniglia si vede: le miniature sotto restano toccabili.
-        Box(
-            Modifier.align(Alignment.TopEnd).fillMaxHeight().width(36.dp).then(
-                if (!visible && !dragging) Modifier else Modifier.pointerInput(labels.size) {
-                    detectVerticalDragGestures(
-                        onDragStart = { dragging = true; visible = true },
-                        onDragEnd = { dragging = false },
-                        onDragCancel = { dragging = false },
-                    ) { change, _ ->
-                        change.consume()
-                        val f = ((change.position.y - 24.dp.toPx()) / trackPx).coerceIn(0f, 1f)
-                        val total = state.layoutInfo.totalItemsCount
-                        scope.launch { state.scrollToItem((f * (total - 1)).roundToInt().coerceAtLeast(0)) }
+    val memories = groups ?: return
+    if (folders.isEmpty()) { Empty(h); return }
+    LazyVerticalGrid(GridCells.Adaptive(146.dp), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+        if (h.query.isBlank() && memories.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+            Column {
+                Text("Ricordi", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                LazyRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    items(memories) { group ->
+                        Box(Modifier.width(256.dp).height(138.dp).clip(RoundedCornerShape(22.dp))
+                            .background(colors.surfaceVariant).clickable { h.viewer = ViewerState(group, 0) }) {
+                            Picture(group.first(), Modifier.fillMaxSize())
+                            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(.74f)))))
+                            Text(MediaStoreRepo.monthLabel(group.first().date), Modifier.align(Alignment.BottomStart).padding(16.dp),
+                                color = Color.White, fontFamily = book, fontSize = 22.sp)
+                        }
                     }
-                },
-            ),
-        )
-        run {
-            Box(
-                Modifier.align(Alignment.TopEnd).offset { IntOffset(0, thumbY) }.padding(end = 4.dp)
-                    .size(width = 6.dp, height = 48.dp).clip(CircleShape).background(Palette.brand),
-            )
-            AnimatedVisibility(
-                dragging, Modifier.align(Alignment.TopEnd).offset { IntOffset(0, thumbY) }.padding(end = 18.dp),
-                enter = fadeIn() + scaleIn(transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 0.5f)),
-                exit = fadeOut() + scaleOut(transformOrigin = androidx.compose.ui.graphics.TransformOrigin(1f, 0.5f)),
-            ) {
-                val label = labels.getOrNull(state.firstVisibleItemIndex - (state.layoutInfo.totalItemsCount - labels.size)) ?: ""
-                Box(
-                    Modifier.height(48.dp).clip(RoundedCornerShape(24.dp)).background(Palette.raised)
-                        .border(1.dp, Palette.line, RoundedCornerShape(24.dp)).padding(horizontal = 16.dp),
-                    contentAlignment = Alignment.Center,
-                ) { Text(label, style = Type.name.copy(fontSize = 14.sp), maxLines = 1, softWrap = false) }
+                }
+                Text("Cartelle", Modifier.padding(top = 24.dp), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             }
+        }
+        items(folders, key = { it.id }) { album ->
+            Column(Modifier.animateItem().clip(RoundedCornerShape(16.dp)).clickable { h.navigate(Route(1, album.id)) }) {
+                Picture(album.items.first(), Modifier.fillMaxWidth().aspectRatio(1.12f).clip(RoundedCornerShape(18.dp)).background(colors.surfaceVariant))
+                Text(album.name, Modifier.padding(top = 9.dp, start = 5.dp), fontWeight = FontWeight.SemiBold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(album.items.size.toString(), Modifier.padding(start = 5.dp), color = colors.onSurfaceVariant, fontSize = 14.sp)
+            }
+        }
+    }
+}
+
+internal data class Section(val date: String, val start: Int, val count: Int)
+internal data class Page(val list: List<Media>, val sections: List<Section>)
+
+internal fun timeline(source: List<Media>, favorites: Set<String>?, q: String, kind: Int): Page {
+    val list = ArrayList<Media>()
+    val sections = ArrayList<Section>()
+    var last: java.time.LocalDate? = null
+    var date = ""
+    var month = ""
+    var start = 0
+    for (m in source) {
+        if (favorites != null && m.key !in favorites || kind == 1 && m.video || kind == 2 && !m.video) continue
+        val day = MediaStoreRepo.day(m.date)
+        if (day != last) {
+            if (start < list.size) sections.add(Section(date, start, list.size - start))
+            start = list.size
+            last = day
+            date = MediaStoreRepo.dayLabel(m.date)
+            if (q.isNotBlank()) month = MediaStoreRepo.monthLabel(m.date)
+        }
+        if (q.isBlank() || m.name.matchesText(q) || m.bucket.matchesText(q) || month.matchesText(q) || date.matchesText(q)) list.add(m)
+    }
+    if (start < list.size) sections.add(Section(date, start, list.size - start))
+    return Page(list, sections)
+}
+
+@Composable
+fun Timeline(h: Hub, route: Route) {
+    val source = if (route.folder == null) h.all else h.albums.find { it.id == route.folder }?.items.orEmpty()
+    val favorites = h.favorites.takeIf { route.tab == 2 }
+    val query = h.query
+    val kind = h.filter
+    val content by produceState<Page?>(null, source, favorites, query, kind) {
+        value = withContext(Dispatchers.Default) { timeline(source, favorites, query, kind) }
+    }
+    Column {
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("Tutto", "Foto", "Video").forEachIndexed { index, label ->
+                val active = kind == index
+                val fill by animateColorAsState(if (active) colors.primary else colors.surfaceVariant, label = "Filtro")
+                val text by animateColorAsState(if (active) colors.onPrimary else colors.onSurfaceVariant, label = "Etichetta")
+                Text(label, Modifier.clip(CircleShape).background(fill).clickable(enabled = h.selection.isEmpty()) {
+                    h.filter = index
+                }.padding(horizontal = 16.dp, vertical = 10.dp), color = text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            }
+            Spacer(Modifier.weight(1f))
+            Tool(Icons.Rounded.GridView, "Dimensione miniature") {
+                h.setCols(when (h.columns) { 2 -> 3; 3 -> 5; else -> 2 })
+            }
+        }
+        val page = content ?: return@Column
+        if (page.list.isEmpty()) { Empty(h); return@Column }
+        BoxWithConstraints(Modifier.fillMaxSize()) {
+            val state = rememberLazyGridState()
+            LaunchedEffect(query, kind) { if (query.isNotBlank() || kind != 0) state.scrollToItem(0) }
+            val cols = (maxWidth.value / (375f / h.columns) + .5f).toInt().coerceIn(2, 12)
+            LazyVerticalGrid(GridCells.Fixed(cols), state = state,
+                modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+                    awaitEachGesture {
+                        awaitFirstDown(false)
+                        var factor = 1f
+                        var changed = false
+                        do {
+                            val event = awaitPointerEvent()
+                            if (event.changes.size >= 2) {
+                                factor *= event.calculateZoom()
+                                event.changes.forEach { it.consume() }
+                                if (!changed && (factor > 1.24f || factor < .8f)) {
+                                    h.setCols((h.columns + if (factor > 1) -1 else 1).coerceIn(2, 6))
+                                    changed = true
+                                }
+                            }
+                        } while (event.changes.any { it.pressed })
+                    }
+                }, contentPadding = PaddingValues(10.dp, 0.dp, 10.dp, 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                page.sections.forEach { section ->
+                    item(key = "day" + page.list[section.start].key, span = { GridItemSpan(maxLineSpan) }, contentType = "date") {
+                        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 14.dp, bottom = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text(section.date, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
+                            Text(section.count.toString(), color = colors.onSurfaceVariant, fontSize = 14.sp)
+                        }
+                    }
+                    items(section.count, key = { page.list[section.start + it].key }, contentType = { "media" }) { i ->
+                        val index = section.start + i
+                        val item = page.list[index]
+                        Tile(item, h, Modifier.animateItem().aspectRatio(1f)) {
+                            h.viewer = ViewerState(page.list, index, it)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Tile(m: Media, h: Hub, modifier: Modifier, open: (TransformOrigin) -> Unit) {
+    val selected = m.key in h.selection
+    val inset by animateDpAsState(if (selected) 7.dp else 0.dp, spring(.65f), label = "Selezione")
+    val shape = RoundedCornerShape(11.dp)
+    val origin = remember { mutableStateOf(TransformOrigin.Center) }
+    Box(modifier.onGloballyPositioned {
+        val root = it.findRootCoordinates().size
+        val point = it.positionInRoot()
+        if (root.width > 0 && root.height > 0) origin.value = TransformOrigin(
+            (point.x + it.size.width / 2f) / root.width, (point.y + it.size.height / 2f) / root.height
+        )
+    }.clip(shape).background(if (selected) colors.primaryContainer else colors.surfaceVariant)
+        .combinedClickable(onLongClick = { h.toggleSelect(m) }, onClick = {
+            if (h.selection.isEmpty()) open(origin.value) else h.toggleSelect(m)
+        })) {
+        Picture(m, Modifier.fillMaxSize().padding(inset.coerceAtLeast(0.dp)).clip(shape))
+        if (m.video) Row(Modifier.align(Alignment.BottomStart).padding(5.dp)
+            .background(Color.Black.copy(.65f), CircleShape).padding(5.dp, 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.PlayArrow, "Video", Modifier.size(14.dp), Color.White)
+            Text(MediaStoreRepo.duration(m.duration), color = Color.White, fontSize = 11.sp, maxLines = 1)
+        }
+        if (h.isFavorite(m)) Icon(Icons.Rounded.Favorite, "Preferito", Modifier.padding(6.dp).size(19.dp), rose)
+        androidx.compose.animation.AnimatedVisibility(selected, Modifier.align(Alignment.TopEnd), enter = scaleIn(), exit = scaleOut()) {
+            Icon(Icons.Rounded.CheckCircle, "Selezionato", Modifier.padding(3.dp).background(Color.White, CircleShape), Color(0xFF006B58))
         }
     }
 }

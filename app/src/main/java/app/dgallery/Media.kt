@@ -26,16 +26,13 @@ data class Media(
 
 data class Album(val id: String, val name: String, val items: List<Media>)
 
-/** Un ricordo: le foto di oggi negli anni passati, o un mese da rivedere. */
-data class Memory(val title: String, val subtitle: String, val items: List<Media>)
-
 object MediaStoreRepo {
 
     /** Foto e video, dal più recente. Le due tabelle si leggono separate: su Android 8-9 la tabella unica non ha gli album. */
-    fun load(context: Context): List<Media> {
+    fun load(context: Context, photos: Boolean, clips: Boolean): List<Media> {
         val out = ArrayList<Media>()
-        query(context, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, video = false, out)
-        query(context, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, video = true, out)
+        if (photos) query(context, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, video = false, out)
+        if (clips) query(context, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, video = true, out)
         out.sortByDescending { it.date }
         return out
     }
@@ -56,7 +53,7 @@ object MediaStoreRepo {
             add(MediaStore.MediaColumns.MIME_TYPE)
             if (video) add(MediaStore.Video.VideoColumns.DURATION)
         }.toTypedArray()
-        val cursor = runCatching { context.contentResolver.query(base, cols, null, null, null) }.getOrNull() ?: return
+        val cursor = context.contentResolver.query(base, cols, null, null, null) ?: error("Archivio non disponibile")
         cursor.use { c ->
             val id = c.getColumnIndexOrThrow(cols[0])
             val name = c.getColumnIndexOrThrow(cols[1])
@@ -98,38 +95,14 @@ object MediaStoreRepo {
             .map { (id, items) -> Album(id, items.first().bucket, items) }
             .sortedWith(compareByDescending<Album> { it.name.equals("Camera", true) }.thenByDescending { it.items.size })
 
-    /** Ricordi: "N anni fa" per i giorni vicini a oggi negli anni passati; se non ce ne sono, i mesi più ricchi. */
-    fun memories(all: List<Media>, now: Long = System.currentTimeMillis()): List<Memory> {
-        val photos = all.filter { !it.video }
-        if (photos.isEmpty()) return emptyList()
-        val today = Calendar.getInstance().apply { timeInMillis = now }
-        val year = today.get(Calendar.YEAR)
-        val doy = today.get(Calendar.DAY_OF_YEAR)
-        val cal = Calendar.getInstance()
-        val past = photos.filter {
-            cal.timeInMillis = it.date
-            val y = cal.get(Calendar.YEAR)
-            y < year && kotlin.math.abs(cal.get(Calendar.DAY_OF_YEAR) - doy) <= 3
-        }.groupBy { cal.timeInMillis = it.date; cal.get(Calendar.YEAR) }
-            .toSortedMap(compareByDescending { it })
-            .map { (y, items) ->
-                val n = year - y
-                Memory(if (n == 1) "Un anno fa" else "$n anni fa", dayLabel(items.first().date, withYear = true), items)
-            }
-        if (past.isNotEmpty()) return past
-        val month = SimpleDateFormat("LLLL yyyy", Locale.ITALIAN)
-        return photos.groupBy { month.format(it.date) }
-            .entries.sortedByDescending { it.value.size }.take(6)
-            .sortedByDescending { it.value.first().date }
-            .map { (label, items) -> Memory(label.replaceFirstChar { it.uppercase() }, "${items.size} foto", items) }
-    }
+    fun day(date: Long) = java.time.Instant.ofEpochMilli(date).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
 
     fun dayLabel(date: Long, withYear: Boolean = false): String {
         val now = Calendar.getInstance()
         val d = Calendar.getInstance().apply { timeInMillis = date }
         val sameYear = now.get(Calendar.YEAR) == d.get(Calendar.YEAR)
-        if (!withYear && sameYear) {
-            val diff = now.get(Calendar.DAY_OF_YEAR) - d.get(Calendar.DAY_OF_YEAR)
+        if (!withYear) {
+            val diff = java.time.temporal.ChronoUnit.DAYS.between(day(date), java.time.LocalDate.now()).toInt()
             if (diff == 0) return "Oggi"
             if (diff == 1) return "Ieri"
         }
