@@ -16,6 +16,20 @@ class GalleryTest {
     private val old = photo.copy(key = "i2", date = photo.date - 86400000L, bucket = "Camera")
     private val list = listOf(photo, video, old)
 
+    @Test fun guideCanBeSkippedOrCompleted() {
+        var finished = false
+        compose.setContent { Guide { finished = true } }
+        compose.onNodeWithText("Salta").performClick()
+        compose.runOnIdle { assertTrue(finished); finished = false }
+        compose.onNodeWithText("Avanti").performClick()
+        compose.onNodeWithText("Un tocco per aprire").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Indietro").performClick()
+        compose.onNodeWithText("Ogni giorno, una storia").assertIsDisplayed()
+        repeat(2) { compose.onNodeWithText("Avanti").performClick() }
+        compose.onNodeWithText("Inizia").performClick()
+        compose.runOnIdle { assertTrue(finished) }
+    }
+
     @Test fun daysAndFilters() {
         assertEquals(listOf(2, 1), timeline(list, null, "", 0).sections.map { it.count })
         assertEquals(listOf(video), timeline(list, null, "viAGGi", 2).list)

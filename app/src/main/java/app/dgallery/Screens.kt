@@ -53,28 +53,40 @@ fun Library(h: Hub, request: () -> Unit) {
                         (slideInHorizontally(tween(300)) { dir * it / 7 } + fadeIn(tween(240))) togetherWith
                             (slideOutHorizontally(tween(230)) { -dir * it / 10 } + fadeOut(tween(160)))
                     }) { route ->
-                    holder.SaveableStateProvider("${route.tab}/${route.folder}") {
-                        when {
-                            !h.loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
-                            h.failed -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Button({ h.reload() }) { Text("Riprova a leggere la galleria") }
+                    CompositionLocalProvider(LocalFloating provides !wide) {
+                        holder.SaveableStateProvider("${route.tab}/${route.folder}") {
+                            when {
+                                !h.loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                                h.failed -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    Button({ h.reload() }) { Text("Riprova a leggere la galleria") }
+                                }
+                                route == Route(1) -> Folders(h)
+                                else -> Timeline(h, route)
                             }
-                            route == Route(1) -> Folders(h)
-                            else -> Timeline(h, route)
                         }
                     }
                 }
-                AnimatedContent(if (selecting) 2 else if (wide) 0 else 1, label = "Azioni") { mode ->
-                    when (mode) {
-                        2 -> Actions(h)
-                        1 -> Navigation(h, false)
-                        else -> Spacer(Modifier.height(0.dp))
-                    }
+                if (wide && selecting) Actions(h)
+            }
+        }
+        if (!wide) {
+            Surface(
+                modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp, vertical = 12.dp)
+                    .widthIn(max = 410.dp).fillMaxWidth(),
+                shape = CircleShape, shadowElevation = 10.dp,
+                color = colors.surface, border = BorderStroke(1.dp, colors.onSurface.copy(.12f))
+            ) {
+                AnimatedContent(selecting, label = "Barra fluttuante") { actions ->
+                    if (actions) Actions(h) else Navigation(h, false)
                 }
             }
         }
     }
 }
+
+@Composable
+internal fun gridBottom() = if (LocalFloating.current) 102.dp else 24.dp
+private val LocalFloating = staticCompositionLocalOf { false }
 
 @Composable
 private fun Header(h: Hub) {
@@ -137,12 +149,12 @@ private fun Sidebar(h: Hub, selecting: Boolean) {
 @Composable
 private fun Navigation(h: Hub, rail: Boolean) {
     @Composable fun Destination(index: Int, modifier: Modifier) {
-        val active = h.route == Route(index)
+        val active = h.route.tab == index
         val (name, icon) = sections[index]
         val fill by animateColorAsState(if (active) colors.primaryContainer else Color.Transparent, label = "Sfondo")
         val tint by animateColorAsState(if (active) colors.onPrimaryContainer else colors.onSurfaceVariant, label = "Testo")
         val size by animateFloatAsState(if (active) 1.12f else 1f, spring(.52f), label = "Icona")
-        val button = modifier.height(if (rail) 50.dp else 56.dp).clip(RoundedCornerShape(22.dp))
+        val button = modifier.height(if (rail) 50.dp else 56.dp).clip(if (rail) RoundedCornerShape(22.dp) else CircleShape)
             .background(fill).clickable { h.navigate(Route(index)) }
         val iconScale = Modifier.graphicsLayer { scaleX = size; scaleY = size }
         if (rail) {
@@ -159,7 +171,7 @@ private fun Navigation(h: Hub, rail: Boolean) {
     }
     if (rail) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         sections.indices.forEach { Destination(it, Modifier.fillMaxWidth()) }
-    } else Row(Modifier.fillMaxWidth().padding(16.dp, 9.dp)) {
+    } else Row(Modifier.fillMaxWidth().padding(6.dp)) {
         sections.indices.forEach {
             val width by animateFloatAsState(if (it == h.route.tab) 1.14f else 1f, label = "Scheda")
             Destination(it, Modifier.weight(width))

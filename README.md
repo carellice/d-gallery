@@ -8,6 +8,14 @@ La galleria Android della famiglia D. Aprila per vedere gli ultimi scatti, sfogl
 
 <img src="docs/screenshots/foto.png" width="31%" alt="Galleria per giorno"> <img src="docs/screenshots/album.png" width="31%" alt="Album e ricordi"> <img src="docs/screenshots/visore.png" width="31%" alt="Visore fotografico">
 
+## Al primo avvio
+
+La guida animata mostra la griglia, i gesti del visore e i preferiti usando illustrazioni di esempio. Compare una volta, anche al primo avvio dopo un aggiornamento dalla 2.0. Puoi saltarla e riaprirla dalle opzioni con **Rivedi la guida**. Se devi ancora scegliere le foto e i video da mostrare, la richiesta di accesso arriva dopo la guida.
+
+<img src="docs/screenshots/guida.png" width="31%" alt="La griglia nella guida"> <img src="docs/screenshots/gesti.png" width="31%" alt="I gesti del visore"> <img src="docs/screenshots/ricordi.png" width="31%" alt="Album e preferiti">
+
+Sul telefono la barra fluttuante permette di passare tra Galleria, Album e Preferiti. Quando selezioni più elementi, al suo posto trovi le azioni disponibili.
+
 ## Trova una foto
 
 - **Galleria** mostra gli scatti per giorno. Scegli Tutto, Foto o Video. Tocca la griglia o usa due dita per cambiare la dimensione delle miniature.
@@ -17,7 +25,7 @@ La galleria Android della famiglia D. Aprila per vedere gli ultimi scatti, sfogl
 
 ## Sfoglia e condividi
 
-Tocca una miniatura per aprirla. Scorri di lato o scegli un fotogramma nella striscia di anteprime. Usa due dita o un doppio tocco per ingrandire una foto. Trascinala verso il basso per chiudere. Per un video premi Play e usa la barra per spostarti nel filmato.
+Tocca una miniatura per aprirla. Alla chiusura, la foto o il video rientra nella miniatura corrente se è ancora visibile. Scorri di lato o scegli un fotogramma nella striscia di anteprime. Usa due dita o un doppio tocco per ingrandire una foto. Trascinala verso il basso per chiudere. Per un video premi Play e usa la barra per spostarti nel filmato.
 
 Tieni premuta una miniatura per selezionare più elementi. Puoi condividerli, aggiungerli ai preferiti o eliminarli. Da Android 11 l’app richiede lo spostamento nel cestino di sistema. Su Android 8–10 l’eliminazione è definitiva e richiede conferma.
 

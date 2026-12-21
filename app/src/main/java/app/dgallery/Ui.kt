@@ -53,7 +53,12 @@ fun Tool(icon: ImageVector, label: String, tint: Color = LocalContentColor.curre
 
 @Composable
 fun Picture(item: Media, modifier: Modifier, fit: Boolean = false) {
-    AsyncImage(item.uri, item.name, modifier, contentScale = if (fit) ContentScale.Fit else ContentScale.Crop,
+    val context = LocalContext.current
+    val request = remember(item) {
+        coil3.request.ImageRequest.Builder(context).data(item.uri)
+            .memoryCacheKey("tile-" + item.uri).build()
+    }
+    AsyncImage(request, item.name, modifier, contentScale = if (fit) ContentScale.Fit else ContentScale.Crop,
         error = androidx.compose.ui.graphics.painter.ColorPainter(Color(0xFF657771)))
 }
 
@@ -99,6 +104,7 @@ fun Options(h: Hub, settings: () -> Unit, request: () -> Unit) {
             Text("Tieni premuta una miniatura per selezionare più elementi. Allarga due dita sulla griglia per ingrandirla.",
                 Modifier.padding(vertical = 12.dp), color = colors.onSurfaceVariant)
             if (h.partial) TextButton({ h.infoOpen = false; request() }) { Text("Scegli altri elementi") }
+            TextButton({ h.infoOpen = false; h.intro = true }) { Text("Rivedi la guida") }
             TextButton(settings) { Text("Permessi di accesso") }
             when (val state = h.update) {
                 UpdateState.Checking -> LinearProgressIndicator()

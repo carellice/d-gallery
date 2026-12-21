@@ -29,7 +29,12 @@ import android.view.Gravity
 import android.widget.FrameLayout
 import android.widget.VideoView
 import androidx.compose.foundation.pager.*
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.*
+import androidx.compose.ui.layout.*
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.viewinterop.AndroidView
@@ -48,18 +53,72 @@ fun Viewer(h: Hub, state: ViewerState) {
     var drag by remember { mutableFloatStateOf(0f) }
     val y by animateFloatAsState(drag, if (drag == 0f) spring(.74f) else snap(), label = "Trascina")
     val scope = rememberCoroutineScope()
-    val close = { h.viewer = null }
-    BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black.copy(alpha = (1f - y / 1200f).coerceIn(.35f, 1f)))
-        .safeDrawingPadding()) {
+    val progress = remember { Animatable(0f) }
+    var closing by remember { mutableStateOf(false) }
+    var viewport by remember { mutableStateOf(Offset.Zero) }
+    var target by remember { mutableStateOf<Rect?>(null) }
+    fun locate(): Rect? {
+        val tile = h.thumbnails[current.key]?.takeIf { it.isAttached } ?: return null
+        if (tile.boundsInRoot().isEmpty) return null
+        return Rect(tile.positionInRoot(), Size(tile.size.width.toFloat(), tile.size.height.toFloat()))
+    }
+    val close: () -> Unit = {
+        if (!closing) {
+            target = locate()
+            closing = true
+        }
+    }
+    DisposableEffect(Unit) { onDispose { h.movingKey = null } }
+    LaunchedEffect(current.key) { h.movingKey = current.key }
+    BackHandler(onBack = close)
+    LaunchedEffect(closing) {
+        if (closing) {
+            progress.animateTo(0f, tween(340, easing = CubicBezierEasing(.35f, 0f, .18f, 1f)))
+            h.viewer = null
+        } else {
+            target = locate()
+            progress.animateTo(1f, tween(430, easing = CubicBezierEasing(.2f, .7f, .15f, 1f)))
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize().drawBehind {
+        drawRect(Color.Black, alpha = progress.value * (1f - y / size.height).coerceIn(.35f, 1f))
+    }.safeDrawingPadding().onGloballyPositioned { viewport = it.positionInRoot() }) {
         val large = maxWidth > 640.dp
         val compact = maxHeight < 500.dp
+        val settled by remember(closing) { derivedStateOf { progress.value == 1f && !closing } }
+        val showTools by remember { derivedStateOf { progress.value > .72f } }
         HorizontalPager(pager, Modifier.fillMaxSize().graphicsLayer {
-            translationY = y
-            scaleX = 1f - (y / size.height).coerceIn(0f, .25f)
-            scaleY = scaleX
-        }, key = { state.items[it].key }, pageSpacing = 10.dp) { i ->
+            alpha = if (target == null) progress.value else 1f
+        }.drawWithContent {
+            val t = progress.value
+            val tile = target?.translate(-viewport)
+            val fraction = (y / size.height).coerceIn(0f, .25f)
+            val full = 1f - fraction
+            val destination = center + Offset(0f, y)
+            // Map the fitted picture onto the cropped thumbnail without stretching it.
+            val w = current.width.coerceAtLeast(1)
+            val hgt = current.height.coerceAtLeast(1)
+            val fit = minOf(size.width / w, size.height / hgt)
+            val start = if (tile == null) .88f else maxOf(tile.width / (w * fit), tile.height / (hgt * fit))
+            val scale = start + (full - start) * t
+            val position = lerp(tile?.center ?: center, destination, t)
+            val offset = position - center
+            val content = this
+            fun paint() {
+                withTransform({
+                    translate(offset.x, offset.y)
+                    scale(scale, scale, center)
+                }) { content.drawContent() }
+            }
+            if (t >= 1f || tile == null) paint()
+            else {
+                val frame = lerp(tile, Rect(destination - center * full, destination + center * full), t)
+                val path = Path().apply { addRoundRect(RoundRect(frame, CornerRadius(14.dp.toPx() * (1f-t)))) }
+                clipPath(path) { paint() }
+            }
+        }, userScrollEnabled = settled, key = { state.items[it].key }, pageSpacing = 10.dp) { i ->
             val item = state.items[i]
-            val active = i == index && h.viewer != null
+            val active = i == index && settled
             Box(Modifier.fillMaxSize().graphicsLayer {
                 val distance = abs(pager.getOffsetDistanceInPages(i)).coerceAtMost(1f)
                 alpha = 1f - distance * .5f
@@ -73,7 +132,7 @@ fun Viewer(h: Hub, state: ViewerState) {
                 }
             }
         }
-        androidx.compose.animation.AnimatedVisibility(chrome && drag == 0f, Modifier.align(Alignment.TopCenter),
+        androidx.compose.animation.AnimatedVisibility(chrome && drag == 0f && !closing && showTools, Modifier.align(Alignment.TopCenter),
             enter = fadeIn() + slideInVertically { -it / 2 }, exit = fadeOut() + slideOutVertically { -it / 2 }) {
             Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Black.copy(.8f), Color.Transparent)))
                 .padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -85,7 +144,7 @@ fun Viewer(h: Hub, state: ViewerState) {
                 Tool(Icons.Rounded.Info, "Dettagli", Color.White) { details = true }
             }
         }
-        androidx.compose.animation.AnimatedVisibility(chrome && drag == 0f, Modifier.align(Alignment.BottomCenter),
+        androidx.compose.animation.AnimatedVisibility(chrome && drag == 0f && !closing && showTools, Modifier.align(Alignment.BottomCenter),
             enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut() + slideOutVertically { it / 2 }) {
             Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(.84f)))),
                 horizontalAlignment = Alignment.CenterHorizontally) {
@@ -138,11 +197,12 @@ internal fun Photo(m: Media, active: Boolean, toggle: () -> Unit, pull: (Float) 
     val shift by animateOffsetAsState(pan, if (touching) snap() else spring(.82f), label = "Posizione")
     val context = LocalContext.current
     val model = remember(m, zoom > 1f) {
-        ImageRequest.Builder(context).data(m.uri).apply { if (zoom > 1f) size(3200, 3200) }.build()
+        ImageRequest.Builder(context).data(m.uri).placeholderMemoryCacheKey("tile-" + m.uri).apply { if (zoom > 1f) size(3200, 3200) }.build()
     }
     Box(Modifier.fillMaxSize().semantics {
         stateDescription = if (zoom > 1f) "Ingrandita" else "Intera"
     }.pointerInput(m.key, active) {
+        if (!active) return@pointerInput
         fun limit(point: Offset, z: Float): Offset {
             val fit = minOf(size.width.toFloat() / m.width.coerceAtLeast(1), size.height.toFloat() / m.height.coerceAtLeast(1))
             val x = ((m.width * fit * z - size.width) / 2f).coerceAtLeast(0f)
@@ -177,9 +237,10 @@ internal fun Photo(m: Media, active: Boolean, toggle: () -> Unit, pull: (Float) 
             } while (event.changes.any { it.pressed })
             touching = false
             if (vertical && !pinch && moving.y > size.height * .17f) close()
-            if (vertical) pull(0f)
+            else if (vertical) pull(0f)
         }
     }.pointerInput(m.key, active) {
+        if (!active) return@pointerInput
         detectTapGestures(onTap = { toggle() }, onDoubleTap = {
             zoom = if (zoom > 1f) 1f else 2.5f
             pan = Offset.Zero

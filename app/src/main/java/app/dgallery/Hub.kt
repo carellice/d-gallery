@@ -1,7 +1,7 @@
 package app.dgallery
 
 import android.app.RecoverableSecurityException
-import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.layout.LayoutCoordinates
 import android.content.ClipData
 import android.content.Context
 import android.content.Intent
@@ -24,10 +24,19 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 data class Route(val tab: Int = 0, val folder: String? = null)
-data class ViewerState(val items: List<Media>, val start: Int, val origin: TransformOrigin = TransformOrigin.Center)
+data class ViewerState(val items: List<Media>, val start: Int)
 
 class Hub(private val context: Context, private val scope: CoroutineScope) {
     private val prefs = context.getSharedPreferences("dgallery", Context.MODE_PRIVATE)
+    var intro by mutableStateOf(!prefs.getBoolean("introSeen", false))
+    var movingKey by mutableStateOf<String?>(null)
+    val thumbnails = mutableMapOf<String, LayoutCoordinates>()
+
+    fun finishIntro() {
+        prefs.edit().putBoolean("introSeen", true).apply()
+        intro = false
+    }
+
     var route by mutableStateOf(Route())
     var filter by mutableIntStateOf(0)
     var query by mutableStateOf("")

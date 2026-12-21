@@ -29,8 +29,7 @@ import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.layout.findRootCoordinates
+import androidx.compose.ui.layout.LayoutCoordinates
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.YearMonth
@@ -63,14 +62,14 @@ fun Folders(h: Hub) {
     }
     val memories = groups ?: return
     if (folders.isEmpty()) { Empty(h); return }
-    LazyVerticalGrid(GridCells.Adaptive(146.dp), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, 24.dp),
+    LazyVerticalGrid(GridCells.Adaptive(146.dp), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, gridBottom()),
         horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
         if (h.query.isBlank() && memories.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
             Column {
                 Text("Ricordi", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
                 LazyRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     items(memories) { group ->
-                        Box(Modifier.width(256.dp).height(138.dp).clip(RoundedCornerShape(22.dp))
+                        Box(thumbnail(h, group.first()).width(256.dp).height(138.dp).clip(RoundedCornerShape(22.dp))
                             .background(colors.surfaceVariant).clickable { h.viewer = ViewerState(group, 0) }) {
                             Picture(group.first(), Modifier.fillMaxSize())
                             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(.74f)))))
@@ -168,7 +167,7 @@ fun Timeline(h: Hub, route: Route) {
                             }
                         } while (event.changes.any { it.pressed })
                     }
-                }, contentPadding = PaddingValues(10.dp, 0.dp, 10.dp, 18.dp),
+                }, contentPadding = PaddingValues(10.dp, 0.dp, 10.dp, gridBottom()),
                 horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 page.sections.forEach { section ->
                     item(key = "day" + page.list[section.start].key, span = { GridItemSpan(maxLineSpan) }, contentType = "date") {
@@ -182,7 +181,7 @@ fun Timeline(h: Hub, route: Route) {
                         val index = section.start + i
                         val item = page.list[index]
                         Tile(item, h, Modifier.animateItem().aspectRatio(1f)) {
-                            h.viewer = ViewerState(page.list, index, it)
+                            h.viewer = ViewerState(page.list, index)
                         }
                     }
                 }
@@ -192,20 +191,13 @@ fun Timeline(h: Hub, route: Route) {
 }
 
 @Composable
-private fun Tile(m: Media, h: Hub, modifier: Modifier, open: (TransformOrigin) -> Unit) {
+private fun Tile(m: Media, h: Hub, modifier: Modifier, open: () -> Unit) {
     val selected = m.key in h.selection
     val inset by animateDpAsState(if (selected) 7.dp else 0.dp, spring(.65f), label = "Selezione")
     val shape = RoundedCornerShape(11.dp)
-    val origin = remember { mutableStateOf(TransformOrigin.Center) }
-    Box(modifier.onGloballyPositioned {
-        val root = it.findRootCoordinates().size
-        val point = it.positionInRoot()
-        if (root.width > 0 && root.height > 0) origin.value = TransformOrigin(
-            (point.x + it.size.width / 2f) / root.width, (point.y + it.size.height / 2f) / root.height
-        )
-    }.clip(shape).background(if (selected) colors.primaryContainer else colors.surfaceVariant)
+    Box(modifier.then(thumbnail(h, m)).clip(shape).background(if (selected) colors.primaryContainer else colors.surfaceVariant)
         .combinedClickable(onLongClick = { h.toggleSelect(m) }, onClick = {
-            if (h.selection.isEmpty()) open(origin.value) else h.toggleSelect(m)
+            if (h.selection.isEmpty()) open() else h.toggleSelect(m)
         })) {
         Picture(m, Modifier.fillMaxSize().padding(inset.coerceAtLeast(0.dp)).clip(shape))
         if (m.video) Row(Modifier.align(Alignment.BottomStart).padding(5.dp)
@@ -217,5 +209,20 @@ private fun Tile(m: Media, h: Hub, modifier: Modifier, open: (TransformOrigin) -
         androidx.compose.animation.AnimatedVisibility(selected, Modifier.align(Alignment.TopEnd), enter = scaleIn(), exit = scaleOut()) {
             Icon(Icons.Rounded.CheckCircle, "Selezionato", Modifier.padding(3.dp).background(Color.White, CircleShape), Color(0xFF006B58))
         }
+    }
+}
+
+// Track only mounted tiles. After paging, return to the current item, not the first one.
+@Composable
+private fun thumbnail(h: Hub, item: Media): Modifier {
+    val slot = remember(item.key) { arrayOfNulls<LayoutCoordinates>(1) }
+    DisposableEffect(item.key) {
+        onDispose {
+            if (h.thumbnails[item.key] === slot[0]) h.thumbnails.remove(item.key)
+        }
+    }
+    return Modifier.graphicsLayer { alpha = if (h.movingKey == item.key) 0f else 1f }.onGloballyPositioned {
+        slot[0] = it
+        h.thumbnails[item.key] = it
     }
 }

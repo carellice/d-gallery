@@ -109,16 +109,14 @@ private fun Gallery(h: Hub, refresh: () -> Unit) {
     MaterialTheme(colorScheme = if (dark) night else day) {
         Surface(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize()) {
+                if (h.intro) {
+                    Guide(h::finishIntro)
+                    return@Box
+                }
                 if (!h.granted) Welcome(request, settings)
                 else Library(h, request)
 
-                AnimatedContent(h.viewer, contentKey = { it != null }, label = "Visore",
-                    transitionSpec = {
-                        (fadeIn(tween(190)) + scaleIn(tween(310), initialScale = .45f, transformOrigin = targetState?.origin ?: TransformOrigin.Center)) togetherWith
-                            (fadeOut(tween(170)) + scaleOut(tween(220), targetScale = .55f, transformOrigin = initialState?.origin ?: TransformOrigin.Center))
-                    }) { state ->
-                    if (state != null) Viewer(h, state) else Spacer(Modifier.fillMaxSize())
-                }
+                h.viewer?.let { Viewer(h, it) }
                 if (h.infoOpen) Options(h, settings, request)
                 if (h.confirm.isNotEmpty()) AlertDialog(
                     onDismissRequest = { h.confirm = emptyList() },
