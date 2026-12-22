@@ -50,6 +50,7 @@ fun Viewer(h: Hub, state: ViewerState) {
     val current = state.items[index]
     var chrome by remember { mutableStateOf(true) }
     var details by remember { mutableStateOf(false) }
+    var editing by remember(current.key) { mutableStateOf(false) }
     var drag by remember { mutableFloatStateOf(0f) }
     val y by animateFloatAsState(drag, if (drag == 0f) spring(.74f) else snap(), label = "Trascina")
     val scope = rememberCoroutineScope()
@@ -125,7 +126,7 @@ fun Viewer(h: Hub, state: ViewerState) {
                 scaleX = 1f - distance * .08f
                 scaleY = scaleX
             }, contentAlignment = Alignment.Center) {
-                if (item.video && active && !pager.isScrollInProgress) {
+                if (item.video && active && !editing && !pager.isScrollInProgress) {
                     Movie(item, chrome) { chrome = !chrome }
                 } else {
                     Photo(item, active, { chrome = !chrome }, { drag = it }, close)
@@ -164,6 +165,7 @@ fun Viewer(h: Hub, state: ViewerState) {
                 Row(Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(bottom = 6.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly) {
                     Tool(Icons.Rounded.Share, "Condividi", Color.White) { h.share(listOf(current)) }
+                    Tool(Icons.Rounded.Edit, "Modifica", Color.White) { editing = true }
                     val fav = h.isFavorite(current)
                     val scale by animateFloatAsState(if (fav) 1.24f else 1f, spring(.32f, 360f), label = "Cuore")
                     IconButton({ h.toggleFavorite(listOf(current)) }) {
@@ -173,6 +175,14 @@ fun Viewer(h: Hub, state: ViewerState) {
                     Tool(Icons.Rounded.DeleteOutline, "Elimina", Color.White) { h.remove(listOf(current)) }
                 }
             }
+        }
+    }
+    if (editing) Editor(current) { saved ->
+        editing = false
+        if (saved) {
+            h.toast = "Copia salvata"
+            h.reload()
+            close()
         }
     }
     if (details) AlertDialog(onDismissRequest = { details = false },

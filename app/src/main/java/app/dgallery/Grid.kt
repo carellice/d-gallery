@@ -186,6 +186,45 @@ fun Timeline(h: Hub, route: Route) {
                     }
                 }
             }
+            if (page.sections.size > 1 && (state.canScrollForward || state.canScrollBackward)) {
+                DateHandle(page, state, Modifier.align(Alignment.TopEnd).padding(bottom = gridBottom()))
+            }
+        }
+    }
+}
+
+@Composable
+private fun DateHandle(page: Page, state: LazyGridState, modifier: Modifier) {
+    val starts = remember(page) { IntArray(page.sections.size) { page.sections[it].start + it } }
+    val current by remember(state, starts) { derivedStateOf {
+        val found = starts.binarySearch(state.firstVisibleItemIndex)
+        if (found >= 0) found else (-found - 2).coerceAtLeast(0)
+    } }
+    var position by remember(starts) { mutableFloatStateOf(-1f) }
+    val dragging = position >= 0f
+    BoxWithConstraints(modifier.fillMaxHeight()) {
+        val travel = (maxHeight - 52.dp).coerceAtLeast(1.dp)
+        val fraction = if (dragging) position else if (!state.canScrollForward) 1f else current.toFloat() / starts.lastIndex
+        val top by animateDpAsState(travel * fraction, if (dragging) snap() else spring(), label = "Data")
+        val px = with(androidx.compose.ui.platform.LocalDensity.current) { travel.toPx() }
+        Row(Modifier.offset(y = top), verticalAlignment = Alignment.CenterVertically) {
+            if (dragging) {
+                val section = page.sections[(fraction * starts.lastIndex + .5f).toInt()]
+                Text(MediaStoreRepo.dayLabel(page.list[section.start].date, true),
+                    Modifier.background(colors.primary, CircleShape).padding(14.dp, 9.dp), color = colors.onPrimary)
+            }
+            Box(Modifier.size(42.dp, 52.dp).draggable(
+                state = rememberDraggableState { delta ->
+                    position = (position.coerceAtLeast(0f) + delta / px).coerceIn(0f, 1f)
+                    state.requestScrollToItem(starts[(position * starts.lastIndex + .5f).toInt()])
+                }, orientation = Orientation.Vertical,
+                onDragStarted = { position = (top.value / travel.value).coerceIn(0f, 1f) },
+                onDragStopped = { position = -1f }
+            ), contentAlignment = Alignment.CenterEnd) {
+                Icon(Icons.Rounded.UnfoldMore, "Scorri per data", Modifier.size(29.dp, 46.dp)
+                    .background(if (dragging) colors.primary else colors.surface.copy(.94f), RoundedCornerShape(18.dp, 0.dp, 0.dp, 18.dp)),
+                    tint = if (dragging) colors.onPrimary else colors.primary)
+            }
         }
     }
 }

@@ -37,6 +37,7 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         intro = false
     }
 
+    var slides by mutableStateOf<Slides?>(null)
     var route by mutableStateOf(Route())
     var filter by mutableIntStateOf(0)
     var query by mutableStateOf("")

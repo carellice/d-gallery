@@ -116,6 +116,17 @@ private fun Header(h: Hub) {
                     Text(it, Modifier.padding(start = 8.dp), fontFamily = book, fontSize = 32.sp,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, letterSpacing = (-1).sp)
                 }
+                if (h.route != Route(1) && h.all.isNotEmpty()) {
+                    Tool(Icons.Rounded.Slideshow, "Presentazione") {
+                        val items = when {
+                            h.route.folder != null -> h.albums.find { it.id == h.route.folder }?.items.orEmpty()
+                            h.route.tab == 2 -> h.all.filter(h::isFavorite)
+                            else -> h.all
+                        }
+                        if (items.isEmpty()) h.toast = "Nessun elemento da mostrare"
+                        else h.slides = Slides(title, items)
+                    }
+                }
                 Tool(Icons.Rounded.Search, "Cerca") { h.searching = true }
                 Tool(Icons.Rounded.Tune, "Opzioni") { h.infoOpen = true }
             }

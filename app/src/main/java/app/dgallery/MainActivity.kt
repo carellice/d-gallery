@@ -117,6 +117,11 @@ private fun Gallery(h: Hub, refresh: () -> Unit) {
                 else Library(h, request)
 
                 h.viewer?.let { Viewer(h, it) }
+                h.slides?.let { slides ->
+                    if (h.granted) Box(Modifier.fillMaxSize().background(Color.Black)) {
+                        SlidePlayer(slides) { h.slides = null }
+                    }
+                }
                 if (h.infoOpen) Options(h, settings, request)
                 if (h.confirm.isNotEmpty()) AlertDialog(
                     onDismissRequest = { h.confirm = emptyList() },

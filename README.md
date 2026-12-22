@@ -23,6 +23,18 @@ Sul telefono la barra fluttuante permette di passare tra Galleria, Album e Prefe
 - **Preferiti** raccoglie le foto e i video contrassegnati con il cuore.
 - **Cerca** filtra per nome del file, album o mese. Nella pagina Album cerca tra i nomi delle cartelle.
 
+Quando la griglia contiene più giorni e supera lo schermo, trascina la maniglia a destra. Durante lo scorrimento appare la data completa.
+
+## Modifica una copia
+
+Apri una foto o un video e tocca la matita. Trascina gli angoli per ritagliare, sposta il riquadro dal centro, scegli il formato quadrato o ruota di 90°. Nei video puoi anche regolare inizio e fine con i due cursori e togliere l’audio. **Salva copia** crea un nuovo file. Le foto vengono esportate come JPEG o PNG statici, i video come MP4 secondo i codec del dispositivo. L’originale conserva i suoi metadati.
+
+## Presentazione
+
+Tocca **Presentazione** accanto alla ricerca per avviare tutta la galleria, la cartella aperta o i preferiti. Tocca lo schermo per i comandi e scorri lateralmente per cambiare diapositiva. Nelle impostazioni del lettore scegli contenuti, durata, ordine, transizioni, audio e aspetto.
+
+Il lettore locale in `app/src/main/assets/slides` deriva da [D Slideshow](https://github.com/carellice/slideshower/tree/8192f05/app). Usa il motore e le transizioni originali. D Gallery fornisce direttamente la raccolta autorizzata, senza selettore di cartelle separato.
+
 ## Sfoglia e condividi
 
 Tocca una miniatura per aprirla. Alla chiusura, la foto o il video rientra nella miniatura corrente se è ancora visibile. Scorri di lato o scegli un fotogramma nella striscia di anteprime. Usa due dita o un doppio tocco per ingrandire una foto. Trascinala verso il basso per chiudere. Per un video premi Play e usa la barra per spostarti nel filmato.

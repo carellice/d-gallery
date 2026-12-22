@@ -38,6 +38,22 @@ class GalleryTest {
         assertEquals("1:11", MediaStoreRepo.duration(video.duration))
     }
 
+    @Test fun dateHandleMovesToOlderDays() {
+        val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val days = (0..60).map { photo.copy(key = "d$it", date = photo.date - it * 86400000L) }
+        compose.setContent {
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            val hub = androidx.compose.runtime.remember { Hub(context, scope).apply { all = days } }
+            Timeline(hub, Route())
+        }
+        val first = MediaStoreRepo.dayLabel(photo.date)
+        compose.waitUntil(5000) { compose.onAllNodesWithText(first).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithContentDescription("Scorri per data").performTouchInput {
+            swipe(center, center.copy(y = center.y + height * 6f), 500)
+        }
+        compose.onNodeWithText(first).assertDoesNotExist()
+    }
+
     @Test fun doubleTapAndDismiss() {
         var closed = false
         compose.setContent { Photo(photo, true, {}, {}, { closed = true }) }
