@@ -21,14 +21,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.*
 import kotlinx.coroutines.launch
 
-private data class Lesson(val title: String, val copy: String)
+private data class Lesson(val title: String, val gold: String, val copy: String)
 
 private val lessons = listOf(
-    Lesson("Ogni giorno, una storia",
+    Lesson("Ogni giorno, una storia", "storia",
         "In Galleria trovi foto e video in ordine di scatto. Scegli Foto o Video per filtrarli. Allarga due dita sulla griglia per ingrandire le miniature."),
-    Lesson("Un tocco per aprire",
+    Lesson("Un tocco per aprire", "tocco",
         "Scorri di lato per sfogliare. Tocca due volte una foto per ingrandirla e trascinala in basso per chiuderla. Per un video premi Play."),
-    Lesson("I ricordi da tenere",
+    Lesson("I ricordi da tenere", "ricordi",
         "In Album trovi cartelle e ricordi. Tocca il cuore per aggiungere una foto ai Preferiti. Tieni premuta una miniatura per selezionare e condividere più elementi.")
 )
 
@@ -43,9 +43,10 @@ internal fun Guide(finish: () -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.Center) {
         val wide = maxWidth > maxHeight && maxWidth >= 600.dp
         Column(Modifier.widthIn(max = 940.dp).fillMaxSize().padding(horizontal = 20.dp)) {
-            Row(Modifier.fillMaxWidth().height(56.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("D Gallery", Modifier.weight(1f), fontFamily = book, fontSize = 24.sp)
-                if (pager.currentPage < lessons.lastIndex) TextButton(finish) { Text("Salta") }
+            Row(Modifier.fillMaxWidth().height(64.dp), verticalAlignment = Alignment.CenterVertically) {
+                Logo(36.dp)
+                Text("D Gallery", Modifier.weight(1f).padding(start = 12.dp), DF.Text, style = type.titleLarge)
+                if (pager.currentPage < lessons.lastIndex) GoldButton("Salta", filled = false, dense = true, onClick = finish)
             }
             HorizontalPager(pager, Modifier.weight(1f), pageSpacing = 24.dp) { i ->
                 val t = remember { Animatable(0f) }
@@ -57,11 +58,9 @@ internal fun Guide(finish: () -> Unit) {
                 val words = @Composable {
                     Column(Modifier.widthIn(max = 430.dp).padding(horizontal = 6.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(lessons[i].title, fontSize = 30.sp, lineHeight = 35.sp, fontFamily = book,
-                            textAlign = TextAlign.Center)
-                        Spacer(Modifier.height(14.dp))
-                        Text(lessons[i].copy, color = colors.onSurfaceVariant, fontSize = 16.sp,
-                            lineHeight = 23.sp, textAlign = TextAlign.Center)
+                        Headline(lessons[i].title, lessons[i].gold, type.displayMedium, align = TextAlign.Center)
+                        Spacer(Modifier.height(18.dp))
+                        Text(lessons[i].copy, color = DF.Muted, style = type.bodyLarge, textAlign = TextAlign.Center)
                     }
                 }
                 if (wide) {
@@ -80,19 +79,18 @@ internal fun Guide(finish: () -> Unit) {
             }
             Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (pager.currentPage > 0) Tool(Icons.AutoMirrored.Rounded.ArrowBack, "Indietro") { go(pager.currentPage - 1) }
-                Row(Modifier.weight(1f).semantics { contentDescription = "Passaggio ${pager.currentPage + 1} di 3" },
+                Row(Modifier.weight(1f).padding(start = if (pager.currentPage > 0) 12.dp else 0.dp).semantics { contentDescription = "Passaggio ${pager.currentPage + 1} di 3" },
                     horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     lessons.indices.forEach { index ->
                         val active = pager.currentPage == index
                         val w by animateDpAsState(if (active) 26.dp else 8.dp, label = "Pagina")
-                        Box(Modifier.size(w, 8.dp).background(if (active) colors.primary else colors.onSurface.copy(.22f), CircleShape))
+                        Box(Modifier.size(w, 8.dp).background(if (active) DF.Primary else DF.SurfaceHigher, CircleShape))
                     }
                 }
-                Button({
-                    if (pager.currentPage == lessons.lastIndex) finish() else go(pager.currentPage + 1)
-                }, Modifier.heightIn(min = 52.dp)) {
-                    Text(if (pager.currentPage == lessons.lastIndex) "Inizia" else "Avanti")
-                    Icon(Icons.Rounded.ChevronRight, null)
+                val last = pager.currentPage == lessons.lastIndex
+                GoldButton(if (last) "Inizia" else "Avanti", Modifier.widthIn(min = 132.dp),
+                    if (last) Icons.Rounded.Check else null) {
+                    if (last) finish() else go(pager.currentPage + 1)
                 }
             }
         }
@@ -100,10 +98,10 @@ internal fun Guide(finish: () -> Unit) {
 }
 
 private val skies = listOf(
-    listOf(0xFF85C6CE, 0xFFFFE6B9, 0xFF409B96, 0xFF125B5F),
-    listOf(0xFFE97867, 0xFFFFCC8B, 0xFFC55D49, 0xFF783749),
-    listOf(0xFF746CA7, 0xFFFCD4C1, 0xFF73638C, 0xFF343458),
-    listOf(0xFF8BD0B1, 0xFFFFF3B1, 0xFF378574, 0xFF104D45)
+    listOf(0xFF6B4E1C, 0xFFFFD98A, 0xFF7A4A12, 0xFF2A1A08),
+    listOf(0xFF8A3E1E, 0xFFFFB45C, 0xFF6E2C14, 0xFF26100A),
+    listOf(0xFF2B2417, 0xFFB98A3A, 0xFF3B2E17, 0xFF120E07),
+    listOf(0xFFB8862B, 0xFFFFF0AD, 0xFF8C6420, 0xFF3A290C)
 ).map { palette -> palette.map { Color(it) } }
 
 @Composable
@@ -132,8 +130,7 @@ private fun Illustration(page: Int, clock: Animatable<Float, AnimationVector1D>)
                     }
                     scaleX = .74f + enter * .26f + if (page == 1 && i == 2) spread * .32f else 0f
                     scaleY = scaleX
-                }.shadow(5.dp, RoundedCornerShape(18.dp))
-                .background(Color.White).padding(4.dp).clip(RoundedCornerShape(14.dp))) {
+                }.card(20.dp).padding(5.dp).clip(RoundedCornerShape(15.dp))) {
                 Canvas(Modifier.fillMaxSize()) {
                     val w = size.width
                     val h = size.height
@@ -160,9 +157,9 @@ private fun Illustration(page: Int, clock: Animatable<Float, AnimationVector1D>)
                     scaleX = f + .19f * kotlin.math.sin(f * 3.14159f)
                     scaleY = scaleX
                     alpha = f
-                }.size(62.dp).background(Color.White.copy(.94f), CircleShape), contentAlignment = Alignment.Center) {
+                }.size(66.dp).background(gold, CircleShape), contentAlignment = Alignment.Center) {
                 Icon(if (page == 2) Icons.Rounded.Favorite else Icons.Rounded.PlayArrow, null,
-                    Modifier.size(36.dp), tint = if (page == 2) rose else Color(0xFF006B58))
+                    Modifier.size(36.dp), tint = DF.OnPrimary)
             }
         }
     }

@@ -31,7 +31,7 @@ import android.widget.VideoView
 import androidx.compose.foundation.pager.*
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.layout.*
-import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -42,6 +42,20 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import kotlin.math.abs
 import coil3.request.ImageRequest
+
+/** Il fondo riprende i colori della foto: immagine minuscola ingrandita e sfocata, poi sfumata verso il nero. */
+@Composable
+private fun Backdrop(m: Media, modifier: Modifier) {
+    val context = LocalContext.current
+    Box(modifier.fillMaxSize().background(DF.Bg)) {
+        Crossfade(m, animationSpec = tween(520), label = "Fondo") { item ->
+            AsyncImage(remember(item.key) { ImageRequest.Builder(context).data(item.uri).size(10).build() }, null,
+                Modifier.fillMaxSize().blur(60.dp).graphicsLayer { alpha = .5f }, contentScale = ContentScale.Crop,
+                filterQuality = FilterQuality.High) // prima di Android 12 blur non agisce: sfuma l'ingrandimento
+        }
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(DF.Bg.copy(.25f), DF.Bg.copy(.9f)))))
+    }
+}
 
 @Composable
 fun Viewer(h: Hub, state: ViewerState) {
@@ -81,9 +95,8 @@ fun Viewer(h: Hub, state: ViewerState) {
             progress.animateTo(1f, tween(430, easing = CubicBezierEasing(.2f, .7f, .15f, 1f)))
         }
     }
-    BoxWithConstraints(Modifier.fillMaxSize().drawBehind {
-        drawRect(Color.Black, alpha = progress.value * (1f - y / size.height).coerceIn(.35f, 1f))
-    }.safeDrawingPadding().onGloballyPositioned { viewport = it.positionInRoot() }) {
+    Backdrop(current, Modifier.graphicsLayer { alpha = progress.value * (1f - y / size.height).coerceIn(.35f, 1f) })
+    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().onGloballyPositioned { viewport = it.positionInRoot() }) {
         val large = maxWidth > 640.dp
         val compact = maxHeight < 500.dp
         val settled by remember(closing) { derivedStateOf { progress.value == 1f && !closing } }
@@ -135,19 +148,22 @@ fun Viewer(h: Hub, state: ViewerState) {
         }
         androidx.compose.animation.AnimatedVisibility(chrome && drag == 0f && !closing && showTools, Modifier.align(Alignment.TopCenter),
             enter = fadeIn() + slideInVertically { -it / 2 }, exit = fadeOut() + slideOutVertically { -it / 2 }) {
-            Row(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Black.copy(.8f), Color.Transparent)))
-                .padding(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Tool(Icons.Rounded.Close, "Chiudi", Color.White, close)
+            Row(Modifier.fillMaxWidth().padding(14.dp, 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Tool(Icons.Rounded.Close, "Chiudi", run = close)
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(MediaStoreRepo.dayLabel(current.date, true), fontWeight = FontWeight.Medium, color = Color.White)
-                    Text("${index + 1} di ${state.items.size}", color = Color.LightGray, fontSize = 12.sp)
+                    val shape = RoundedCornerShape(18.dp)
+                    Column(Modifier.clip(shape).background(DF.SurfaceContainer).border(1.dp, DF.Line, shape).padding(16.dp, 6.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(MediaStoreRepo.dayLabel(current.date, true), color = DF.Text, style = type.titleMedium)
+                        Text("${index + 1} di ${state.items.size}", color = DF.Muted, style = type.labelSmall)
+                    }
                 }
-                Tool(Icons.Rounded.Info, "Dettagli", Color.White) { details = true }
+                Tool(Icons.Rounded.Info, "Dettagli") { details = true }
             }
         }
         androidx.compose.animation.AnimatedVisibility(chrome && drag == 0f && !closing && showTools, Modifier.align(Alignment.BottomCenter),
             enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut() + slideOutVertically { it / 2 }) {
-            Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(.84f)))),
+            Column(Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 if (!compact && !current.video && state.items.size > 1) {
                     Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -155,24 +171,24 @@ fun Viewer(h: Hub, state: ViewerState) {
                         val first = (index - count / 2).coerceIn(0, (state.items.size - count).coerceAtLeast(0))
                         for (i in first until minOf(first + count, state.items.size)) key(state.items[i].key) {
                             val size by animateDpAsState(if (i == index) 46.dp else 29.dp, spring(.65f), label = "Fotogramma")
-                            val shape = RoundedCornerShape(8.dp)
-                            Picture(state.items[i], Modifier.width(size).height(44.dp).clip(shape)
-                                .then(if (i == index) Modifier.border(2.dp, Color.White, shape) else Modifier)
-                                .clickable { scope.launch { pager.animateScrollToPage(i) } })
+                            val shape = RoundedCornerShape(10.dp)
+                            Picture(state.items[i], Modifier.width(size).height(46.dp).clip(shape)
+                                .then(if (i == index) Modifier.border(2.dp, DF.Primary, shape) else Modifier)
+                                .press { scope.launch { pager.animateScrollToPage(i) } })
                         }
                     }
                 }
-                Row(Modifier.widthIn(max = 440.dp).fillMaxWidth().padding(bottom = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceEvenly) {
-                    Tool(Icons.Rounded.Share, "Condividi", Color.White) { h.share(listOf(current)) }
-                    Tool(Icons.Rounded.Edit, "Modifica", Color.White) { editing = true }
+                val shape = RoundedCornerShape(28.dp)
+                Row(Modifier.padding(horizontal = 20.dp).padding(bottom = 12.dp).widthIn(max = 420.dp).fillMaxWidth().height(68.dp)
+                    .clip(shape).background(Brush.verticalGradient(listOf(DF.SurfaceHigh, DF.BgElevated))).border(1.dp, DF.Line, shape)
+                    .padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Action(Icons.Rounded.Share, "Condividi", Modifier.weight(1f)) { h.share(listOf(current)) }
+                    Action(Icons.Rounded.Edit, "Modifica", Modifier.weight(1f)) { editing = true }
                     val fav = h.isFavorite(current)
-                    val scale by animateFloatAsState(if (fav) 1.24f else 1f, spring(.32f, 360f), label = "Cuore")
-                    IconButton({ h.toggleFavorite(listOf(current)) }) {
-                        Icon(if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "Preferiti",
-                            Modifier.graphicsLayer { scaleX = scale; scaleY = scale }, if (fav) rose else Color.White)
-                    }
-                    Tool(Icons.Rounded.DeleteOutline, "Elimina", Color.White) { h.remove(listOf(current)) }
+                    val scale by animateFloatAsState(if (fav) 1.2f else 1f, spring(.32f, 360f), label = "Cuore")
+                    Action(if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "Preferiti", Modifier.weight(1f),
+                        if (fav) DF.Primary else DF.Text, iconScale = scale) { h.toggleFavorite(listOf(current)) }
+                    Action(Icons.Rounded.DeleteOutline, "Elimina", Modifier.weight(1f), DF.Error) { h.remove(listOf(current)) }
                 }
             }
         }
@@ -185,17 +201,27 @@ fun Viewer(h: Hub, state: ViewerState) {
             close()
         }
     }
-    if (details) AlertDialog(onDismissRequest = { details = false },
-        title = { Text("Dettagli", fontFamily = book) },
-        text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(current.name, fontWeight = FontWeight.SemiBold)
-                Text(current.bucket)
-                Text(java.text.SimpleDateFormat("d MMMM yyyy · HH:mm", java.util.Locale.ITALIAN).format(current.date))
-                Text("${current.width} × ${current.height}  ·  " + MediaStoreRepo.bytes(current.size))
-                Text(current.mime + if (current.video) " · " + MediaStoreRepo.duration(current.duration) else "")
+    if (details) Sheet({ details = false }) {
+        Text("Dettagli", style = type.headlineMedium)
+        Spacer(Modifier.height(16.dp))
+        Column(Modifier.fillMaxWidth().card().padding(18.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            @Composable fun Detail(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, value: String) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(icon, null, Modifier.size(22.dp), DF.Primary)
+                    Column(Modifier.padding(start = 14.dp)) {
+                        Text(label, style = type.bodySmall, color = DF.Muted)
+                        Text(value, style = type.titleSmall)
+                    }
+                }
             }
-        }, confirmButton = { TextButton({ details = false }) { Text("Chiudi") } })
+            Detail(Icons.Rounded.Badge, "Nome", current.name)
+            Detail(Icons.Rounded.Folder, "Album", current.bucket)
+            Detail(Icons.Rounded.Event, "Data",
+                java.text.SimpleDateFormat("d MMMM yyyy · HH:mm", java.util.Locale.ITALIAN).format(current.date))
+            Detail(Icons.Rounded.AspectRatio, "Dimensioni", "${current.width} × ${current.height}  ·  " + MediaStoreRepo.bytes(current.size))
+            Detail(Icons.Rounded.Code, "Formato", current.mime + if (current.video) " · " + MediaStoreRepo.duration(current.duration) else "")
+        }
+    }
 }
 
 @Composable
@@ -296,20 +322,19 @@ private fun Movie(m: Media, chrome: Boolean, toggle: () -> Unit) {
         }
     }, modifier = Modifier.fillMaxSize(), onRelease = { player?.stopPlayback(); player = null })
     Box(Modifier.fillMaxSize().clickable { toggle() }, contentAlignment = Alignment.Center) {
-        if (failed) Text("Impossibile riprodurre questo video", color = Color.White)
+        if (failed) Text("Impossibile riprodurre questo video", color = DF.Text, style = type.titleMedium)
         else if (chrome || !playing) {
-            FilledIconButton({
-                player?.let { if (it.isPlaying) it.pause() else it.start() }
-            }, Modifier.size(60.dp), colors = IconButtonDefaults.filledIconButtonColors(containerColor = Color.Black.copy(.65f))) {
+            Box(Modifier.size(72.dp).press(.9f) { player?.let { if (it.isPlaying) it.pause() else it.start() } }
+                .clip(CircleShape).background(gold), contentAlignment = Alignment.Center) {
                 Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pausa" else "Riproduci",
-                    Modifier.size(36.dp), Color.White)
+                    Modifier.size(38.dp), DF.OnPrimary)
             }
-            if (chrome) Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 58.dp, start = 16.dp, end = 16.dp)
-                .background(Color.Black.copy(.65f), CircleShape).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(MediaStoreRepo.duration(position.toLong()), color = Color.White, fontSize = 12.sp)
-                Slider(position.coerceIn(0f, duration), { seeking = true; position = it }, Modifier.weight(1f).padding(horizontal = 12.dp),
-                    valueRange = 0f..duration, onValueChangeFinished = { player?.seekTo(position.toInt()); seeking = false })
-                Text(MediaStoreRepo.duration(duration.toLong()), color = Color.White, fontSize = 12.sp)
+            if (chrome) Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 92.dp, start = 20.dp, end = 20.dp).widthIn(max = 620.dp)
+                .background(DF.SurfaceContainer, CircleShape).border(1.dp, DF.Line, CircleShape).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(MediaStoreRepo.duration(position.toLong()), color = DF.Text, style = type.labelMedium)
+                GoldSlider(position.coerceIn(0f, duration), { seeking = true; position = it }, Modifier.weight(1f).padding(horizontal = 12.dp),
+                    0f..duration) { player?.seekTo(position.toInt()); seeking = false }
+                Text(MediaStoreRepo.duration(duration.toLong()), color = DF.Text, style = type.labelMedium)
             }
         }
     }

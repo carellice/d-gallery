@@ -232,7 +232,8 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
 
     fun installUpdate(file: java.io.File) {
         if (!Updater.canInstall(context)) {
-            toast = "Consenti a D Gallery di installare aggiornamenti"
+            // Avviso di sistema: resta visibile sopra la schermata del permesso.
+            android.widget.Toast.makeText(context, "Consenti a D Gallery di installare aggiornamenti", android.widget.Toast.LENGTH_LONG).show()
             Updater.openInstallPermission(context)
         } else Updater.install(context, file)
     }

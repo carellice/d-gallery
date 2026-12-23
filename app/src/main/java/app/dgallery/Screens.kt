@@ -1,64 +1,67 @@
 package app.dgallery
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
-import androidx.compose.foundation.gestures.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.*
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import coil3.compose.AsyncImage
-import kotlinx.coroutines.launch
-
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.runtime.saveable.rememberSaveableStateHolder
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 
 private val sections = listOf("Galleria" to Icons.Rounded.PhotoLibrary, "Album" to Icons.Rounded.CollectionsBookmark,
     "Preferiti" to Icons.Rounded.Favorite)
+
+internal fun count(n: Int, one: String, many: String) = "$n " + if (n == 1) one else many
 
 @Composable
 fun Library(h: Hub, request: () -> Unit) {
     val holder = rememberSaveableStateHolder()
     val selecting = h.selection.isNotEmpty()
-    BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
+    BoxWithConstraints(Modifier.fillMaxSize()
+        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
         val wide = maxWidth >= 740.dp && maxHeight >= 430.dp
         Row {
             if (wide) Sidebar(h, selecting)
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 Header(h)
                 if (h.partial && !selecting && !h.searching) {
-                    TextButton(request, Modifier.padding(start = 10.dp)) { Text("Accesso limitato · Scegli altri elementi") }
+                    Row(Modifier.press(.97f, onClick = request).padding(horizontal = 20.dp).padding(bottom = 10.dp)
+                        .fillMaxWidth().card(18.dp).padding(14.dp, 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.AddPhotoAlternate, null, Modifier.size(20.dp), DF.Primary)
+                        Text("Accesso limitato · Scegli altri elementi", Modifier.padding(start = 10.dp), DF.Text, style = type.titleSmall)
+                    }
                 }
                 AnimatedContent(h.route, Modifier.weight(1f).fillMaxWidth(), label = "Sezione",
                     transitionSpec = {
                         val dir = if (targetState.folder != null || targetState.tab > initialState.tab) 1 else -1
-                        (slideInHorizontally(tween(300)) { dir * it / 7 } + fadeIn(tween(240))) togetherWith
-                            (slideOutHorizontally(tween(230)) { -dir * it / 10 } + fadeOut(tween(160)))
+                        (slideInHorizontally(tween(460, easing = Motion.Reveal)) { dir * it / 12 } + fadeIn(tween(300, 60))) togetherWith
+                            (slideOutHorizontally(tween(300)) { -dir * it / 12 } + fadeOut(tween(160)))
                     }) { route ->
-                    CompositionLocalProvider(LocalFloating provides !wide) {
+                    CompositionLocalProvider(LocalFloating provides (!wide || selecting)) {
                         holder.SaveableStateProvider("${route.tab}/${route.folder}") {
                             when {
-                                !h.loaded -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                                !h.loaded -> Skeleton()
                                 h.failed -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                    Button({ h.reload() }) { Text("Riprova a leggere la galleria") }
+                                    GoldButton("Riprova a leggere la galleria", icon = Icons.Rounded.Refresh) { h.reload() }
                                 }
                                 route == Route(1) -> Folders(h)
                                 else -> Timeline(h, route)
@@ -66,60 +69,95 @@ fun Library(h: Hub, request: () -> Unit) {
                         }
                     }
                 }
-                if (wide && selecting) Actions(h)
             }
         }
-        if (!wide) {
-            Surface(
-                modifier = Modifier.align(Alignment.BottomCenter).padding(horizontal = 16.dp, vertical = 12.dp)
-                    .widthIn(max = 410.dp).fillMaxWidth(),
-                shape = CircleShape, shadowElevation = 10.dp,
-                color = colors.surface, border = BorderStroke(1.dp, colors.onSurface.copy(.12f))
-            ) {
-                AnimatedContent(selecting, label = "Barra fluttuante") { actions ->
-                    if (actions) Actions(h) else Navigation(h, false)
-                }
+        val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        if (selecting || !wide && !typing) {
+            // Sfuma i contenuti che scorrono dietro la barra.
+            Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(130.dp)
+                .background(Brush.verticalGradient(listOf(Color.Transparent, DF.Bg.copy(.92f)))))
+            val shape = RoundedCornerShape(28.dp)
+            Box(Modifier.align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
+                .padding(horizontal = 20.dp, vertical = 12.dp).widthIn(max = 420.dp).fillMaxWidth().height(68.dp)
+                .clip(shape).background(Brush.verticalGradient(listOf(DF.SurfaceHigh, DF.BgElevated)))
+                .border(1.dp, DF.Line, shape)) {
+                AnimatedContent(selecting, label = "Barra fluttuante") { if (it) Actions(h) else BottomNav(h) }
             }
         }
     }
 }
 
 @Composable
-internal fun gridBottom() = if (LocalFloating.current) 102.dp else 24.dp
+private fun bottomInset() = WindowInsets.safeDrawing.asPaddingValues().calculateBottomPadding()
+@Composable
+internal fun gridBottom() = bottomInset() + if (LocalFloating.current) 104.dp else 24.dp
 private val LocalFloating = staticCompositionLocalOf { false }
 
 @Composable
+private fun Skeleton() {
+    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box(Modifier.padding(6.dp, 14.dp).size(150.dp, 26.dp).clip(RoundedCornerShape(10.dp)).shimmer())
+        repeat(4) {
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                repeat(3) { Box(Modifier.weight(1f).aspectRatio(1f).clip(RoundedCornerShape(14.dp)).shimmer()) }
+            }
+        }
+    }
+}
+
+@Composable
 private fun Header(h: Hub) {
-    val title = h.albums.find { it.id == h.route.folder }?.name ?: sections[h.route.tab].first
-    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp).heightIn(min = 70.dp),
+    val folder = h.albums.find { it.id == h.route.folder }
+    val title = folder?.name ?: sections[h.route.tab].first
+    val detail = when {
+        !h.loaded -> ""
+        folder != null -> count(folder.items.size, "elemento", "elementi")
+        h.route.tab == 1 -> count(h.albums.size, "cartella", "cartelle")
+        h.route.tab == 2 -> remember(h.all, h.favorites) { count(h.all.count(h::isFavorite), "elemento", "elementi") }
+        else -> count(h.all.size, "elemento", "elementi")
+    }
+    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp).heightIn(min = 84.dp),
         verticalAlignment = Alignment.CenterVertically) {
         when {
             h.selection.isNotEmpty() -> {
                 Tool(Icons.Rounded.Close, "Annulla") { h.selection = emptySet() }
-                Text("${h.selection.size} selezionati", fontSize = 21.sp)
+                Text(count(h.selection.size, "selezionato", "selezionati"), Modifier.padding(start = 12.dp),
+                    DF.Text, style = type.headlineSmall)
             }
             h.searching -> {
                 val focus = remember { FocusRequester() }
                 Tool(Icons.AutoMirrored.Rounded.ArrowBack, "Indietro") { h.back() }
-                BasicTextField(h.query, { h.query = it }, Modifier.weight(1f).focusRequester(focus),
-                    singleLine = true, textStyle = LocalTextStyle.current.copy(color = colors.onSurface, fontSize = 18.sp),
-                    cursorBrush = SolidColor(colors.primary), decorationBox = { field ->
-                        if (h.query.isBlank()) Text(if (h.route == Route(1)) "Cerca album" else "Nome, album o mese", color = colors.onSurfaceVariant)
-                        field()
-                    })
-                if (h.query.isNotEmpty()) Tool(Icons.Rounded.Close, "Cancella") { h.query = "" }
+                val shape = RoundedCornerShape(16.dp)
+                Row(Modifier.weight(1f).padding(horizontal = 8.dp).height(52.dp).clip(shape).background(DF.Bg)
+                    .border(1.dp, DF.Primary, shape).padding(start = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                    BasicTextField(h.query, { h.query = it }, Modifier.weight(1f).focusRequester(focus),
+                        singleLine = true, textStyle = type.bodyLarge.copy(color = DF.Text),
+                        cursorBrush = SolidColor(DF.Primary), decorationBox = { field ->
+                            Box(contentAlignment = Alignment.CenterStart) {
+                                if (h.query.isBlank()) Text(if (h.route == Route(1)) "Cerca album" else "Nome, album o mese",
+                                    color = DF.Muted, style = type.bodyLarge)
+                                field()
+                            }
+                        })
+                    if (h.query.isNotEmpty()) Box(Modifier.size(48.dp).press { h.query = "" }, contentAlignment = Alignment.Center) {
+                        Icon(Icons.Rounded.Close, "Cancella", Modifier.size(20.dp), DF.Muted)
+                    }
+                }
                 LaunchedEffect(Unit) { focus.requestFocus() }
             }
             else -> {
                 if (h.route.folder != null) Tool(Icons.AutoMirrored.Rounded.ArrowBack, "Album") { h.back() }
-                Crossfade(title, Modifier.weight(1f), label = "Titolo") {
-                    Text(it, Modifier.padding(start = 8.dp), fontFamily = book, fontSize = 32.sp,
-                        maxLines = 1, overflow = TextOverflow.Ellipsis, letterSpacing = (-1).sp)
+                Column(Modifier.weight(1f).padding(start = if (folder != null) 12.dp else 0.dp, end = 8.dp)) {
+                    if (folder != null) Text(title, color = DF.Text, style = type.headlineMedium,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    else Headline(title, title, type.displaySmall)
+                    Text(detail, Modifier.padding(top = 2.dp), DF.Muted, style = type.bodyMedium, maxLines = 1)
                 }
                 if (h.route != Route(1) && h.all.isNotEmpty()) {
-                    Tool(Icons.Rounded.Slideshow, "Presentazione") {
+                    Tool(Icons.Rounded.Slideshow, "Presentazione", DF.Primary) {
                         val items = when {
-                            h.route.folder != null -> h.albums.find { it.id == h.route.folder }?.items.orEmpty()
+                            h.route.folder != null -> folder?.items.orEmpty()
                             h.route.tab == 2 -> h.all.filter(h::isFavorite)
                             else -> h.all
                         }
@@ -136,21 +174,72 @@ private fun Header(h: Hub) {
 
 @Composable
 private fun Sidebar(h: Hub, selecting: Boolean) {
-    Column(Modifier.width(214.dp).fillMaxHeight().background(colors.surfaceVariant)
-        .verticalScroll(rememberScrollState()).padding(14.dp)) {
-        Row(Modifier.padding(8.dp, 14.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.FilterVintage, null, tint = colors.primary)
-            Text("D Gallery", Modifier.padding(start = 10.dp), fontFamily = book, fontSize = 24.sp)
+    val shape = RoundedCornerShape(28.dp)
+    Column(Modifier.padding(start = 14.dp, top = 12.dp, bottom = 14.dp + bottomInset()).width(224.dp).fillMaxHeight()
+        .clip(shape).background(Brush.verticalGradient(listOf(DF.SurfaceHigh, DF.BgElevated))).border(1.dp, DF.Line, shape)
+        .verticalScroll(rememberScrollState()).padding(12.dp)) {
+        Row(Modifier.padding(6.dp, 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Logo(38.dp)
+            Text("D Gallery", Modifier.padding(start = 12.dp), DF.Text, style = type.titleLarge)
         }
-        if (!selecting) {
-            Navigation(h, true)
-            Text("ALBUM", Modifier.padding(14.dp, 20.dp), color = colors.onSurfaceVariant, fontSize = 12.sp, letterSpacing = 2.sp)
-            h.albums.take(10).forEach { a ->
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp))
-                    .background(if (h.route.folder == a.id) colors.primaryContainer else Color.Transparent)
-                    .clickable { h.navigate(Route(1, a.id)) }.padding(9.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Picture(a.items.first(), Modifier.size(36.dp).clip(RoundedCornerShape(9.dp)))
-                    Text(a.name, Modifier.weight(1f).padding(start = 10.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(10.dp))
+        @Composable fun Entry(active: Boolean, run: () -> Unit, content: @Composable RowScope.(Color) -> Unit) {
+            val fill by animateFloatAsState(if (active) 1f else 0f, tween(260), label = "Sfondo")
+            val tint by animateColorAsState(if (active) DF.OnPrimary else DF.Muted, tween(260), label = "Testo")
+            Row(Modifier.padding(vertical = 2.dp).semantics { selected = active }.press(.97f, !selecting, Role.Tab, onClick = run)
+                .fillMaxWidth().height(52.dp).clip(RoundedCornerShape(18.dp)).background(gold, alpha = fill)
+                .padding(horizontal = 10.dp), verticalAlignment = Alignment.CenterVertically) { content(tint) }
+        }
+        sections.forEachIndexed { i, (name, icon) ->
+            Entry(h.route == Route(i), { h.navigate(Route(i)) }) { tint ->
+                Icon(icon, null, Modifier.padding(horizontal = 4.dp).size(24.dp), tint)
+                Text(name, Modifier.padding(start = 10.dp), tint, style = type.labelLarge)
+            }
+        }
+        Text("Album", Modifier.padding(start = 10.dp, top = 20.dp, bottom = 6.dp), DF.Text, style = type.titleMedium)
+        h.albums.take(10).forEach { a ->
+            Entry(h.route.folder == a.id, { h.navigate(Route(1, a.id)) }) { tint ->
+                Picture(a.items.first(), Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)))
+                Text(a.name, Modifier.weight(1f).padding(start = 10.dp), tint, style = type.labelLarge,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+/** L'indicatore dorato si allunga come una goccia: il bordo verso cui va arriva prima. */
+@Composable
+private fun BottomNav(h: Hub) {
+    BoxWithConstraints(Modifier.fillMaxSize().padding(6.dp)) {
+        val slot = maxWidth / sections.size
+        val tab = h.route.tab
+        val memory = remember { intArrayOf(tab) }
+        val forward = remember(tab) { (tab > memory[0]).also { memory[0] = tab } }
+        val fast = tween<Dp>(260, easing = Motion.Reveal)
+        val slow = tween<Dp>(620, easing = Motion.Reveal)
+        val left by animateDpAsState(slot * tab, if (forward) slow else fast, label = "Sinistra")
+        val right by animateDpAsState(slot * (tab + 1), if (forward) fast else slow, label = "Destra")
+        Box(Modifier.offset(x = left).width((right - left).coerceAtLeast(0.dp)).fillMaxHeight()
+            .clip(RoundedCornerShape(22.dp)).background(gold))
+        Row(Modifier.fillMaxSize()) {
+            sections.forEachIndexed { i, (name, icon) ->
+                val active = i == tab
+                val bounce = remember { Animatable(1f) }
+                val tilt = remember { Animatable(0f) }
+                LaunchedEffect(active) {
+                    if (active) {
+                        launch { bounce.snapTo(.6f); bounce.animateTo(1f, spring(.35f, 500f)) }
+                        launch { tilt.snapTo(-14f); tilt.animateTo(0f, spring(.3f, 300f)) }
+                    }
+                }
+                val tint by animateColorAsState(if (active) DF.OnPrimary else DF.Muted, tween(260), label = "Testo")
+                Column(Modifier.weight(1f).fillMaxHeight().semantics { selected = active }
+                    .press(.94f, role = Role.Tab) { h.navigate(Route(i)) },
+                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                    Icon(icon, null, Modifier.size(24.dp).graphicsLayer {
+                        scaleX = bounce.value; scaleY = bounce.value; rotationZ = tilt.value
+                    }, tint)
+                    FitText(name, type.labelSmall, tint)
                 }
             }
         }
@@ -158,47 +247,14 @@ private fun Sidebar(h: Hub, selecting: Boolean) {
 }
 
 @Composable
-private fun Navigation(h: Hub, rail: Boolean) {
-    @Composable fun Destination(index: Int, modifier: Modifier) {
-        val active = h.route.tab == index
-        val (name, icon) = sections[index]
-        val fill by animateColorAsState(if (active) colors.primaryContainer else Color.Transparent, label = "Sfondo")
-        val tint by animateColorAsState(if (active) colors.onPrimaryContainer else colors.onSurfaceVariant, label = "Testo")
-        val size by animateFloatAsState(if (active) 1.12f else 1f, spring(.52f), label = "Icona")
-        val button = modifier.height(if (rail) 50.dp else 56.dp).clip(if (rail) RoundedCornerShape(22.dp) else CircleShape)
-            .background(fill).clickable { h.navigate(Route(index)) }
-        val iconScale = Modifier.graphicsLayer { scaleX = size; scaleY = size }
-        if (rail) {
-            Row(button.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, null, iconScale, tint)
-                Text(name, Modifier.padding(start = 10.dp), color = tint, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            }
-        } else {
-            Column(button, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                Icon(icon, null, iconScale.size(22.dp), tint)
-                Text(name, color = tint, fontSize = 12.sp, lineHeight = 17.sp, maxLines = 1, fontWeight = FontWeight.Medium)
-            }
-        }
-    }
-    if (rail) Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        sections.indices.forEach { Destination(it, Modifier.fillMaxWidth()) }
-    } else Row(Modifier.fillMaxWidth().padding(6.dp)) {
-        sections.indices.forEach {
-            val width by animateFloatAsState(if (it == h.route.tab) 1.14f else 1f, label = "Scheda")
-            Destination(it, Modifier.weight(width))
-        }
-    }
-}
-
-@Composable
 private fun Actions(h: Hub) {
-    Row(Modifier.fillMaxWidth().padding(8.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
-        Tool(Icons.Rounded.Share, "Condividi") { h.share(h.selected()) }
+    Row(Modifier.fillMaxSize().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Action(Icons.Rounded.Share, "Condividi", Modifier.weight(1f)) { h.share(h.selected()) }
         val fav = h.selection.isNotEmpty() && h.favorites.containsAll(h.selection)
-        Tool(if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "Preferiti") {
+        Action(if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "Preferiti", Modifier.weight(1f), DF.Primary) {
             h.toggleFavorite(h.selected())
             h.selection = emptySet()
         }
-        Tool(Icons.Rounded.DeleteOutline, "Elimina") { h.remove(h.selected()) }
+        Action(Icons.Rounded.DeleteOutline, "Elimina", Modifier.weight(1f), DF.Error) { h.remove(h.selected()) }
     }
 }

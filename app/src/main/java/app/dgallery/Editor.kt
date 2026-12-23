@@ -17,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.*
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -58,23 +59,26 @@ internal fun Editor(m: Media, finish: (Boolean) -> Unit) {
         if (it) save() else error = "Consenti la scrittura per salvare una copia"
     }
     BackHandler { if (!busy) finish(false) }
-    Surface(Modifier.fillMaxSize(), color = colors.surface) {
+    Surface(Modifier.fillMaxSize(), color = DF.Bg) {
         Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton({ finish(false) }, enabled = !busy) { Icon(Icons.Rounded.Close, "Annulla") }
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Tool(Icons.Rounded.Close, "Annulla", enabled = !busy) { finish(false) }
                 Spacer(Modifier.weight(1f))
-                TextButton({ edit = initial; seek = 0; error = null }, enabled = !busy && edit != initial) { Text("Ripristina") }
-                Button({
+                GoldButton("Ripristina", filled = false, dense = true, enabled = !busy && edit != initial) {
+                    edit = initial; seek = 0; error = null
+                }
+                GoldButton("Salva copia", icon = Icons.Rounded.Check, dense = true, enabled = !busy && bitmap != null && edit != initial) {
                     if (Build.VERSION.SDK_INT <= 28) permission.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
                     else save()
-                }, enabled = !busy && bitmap != null && edit != initial) { Text("Salva copia") }
+                }
             }
-            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            error?.let { Text(it, Modifier.padding(12.dp), color = colors.error) }
+            if (busy) LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 20.dp))
+            error?.let { Text(it, Modifier.padding(20.dp, 10.dp), DF.Error, style = type.bodyMedium) }
             BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                 val landscape = maxWidth > maxHeight * 1.4f
                 val preview = @Composable { modifier: Modifier ->
-                    Box(modifier.background(Color.Black).padding(18.dp), contentAlignment = Alignment.Center) {
+                    Box(modifier.padding(20.dp), contentAlignment = Alignment.Center) {
                         val image = bitmap
                         if (image != null) {
                             val rotated = remember(image, edit.turns) { image.rotated(edit.turns) }
@@ -83,44 +87,43 @@ internal fun Editor(m: Media, finish: (Boolean) -> Unit) {
                     }
                 }
                 val tools = @Composable { modifier: Modifier ->
-                    Column(modifier.verticalScroll(rememberScrollState()).padding(12.dp),
+                    Column(modifier.padding(14.dp, 8.dp).card().verticalScroll(rememberScrollState()).padding(14.dp),
                         horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(if (busy) "Salvataggio in corso…" else "Trascina gli angoli per ritagliare", style = MaterialTheme.typography.bodyMedium)
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton({
+                        Text(if (busy) "Salvataggio in corso…" else "Trascina gli angoli per ritagliare", color = DF.Muted, style = type.bodyMedium)
+                        Row(Modifier.padding(top = 8.dp)) {
+                            Action(Icons.Rounded.RotateRight, "Ruota", Modifier.weight(1f), enabled = !busy) {
                                 val c = edit.crop
                                 edit = edit.copy(turns = (edit.turns + 1) % 4,
                                     crop = Rect(1-c.bottom, c.left, 1-c.top, c.right))
-                            }, enabled = !busy) { Icon(Icons.Rounded.RotateRight, "Ruota a destra") }
-                            TextButton({
-                                val image = bitmap ?: return@TextButton
+                            }
+                            Action(Icons.Rounded.CropSquare, "Quadrato", Modifier.weight(1f), enabled = !busy && bitmap != null) {
+                                val image = bitmap ?: return@Action
                                 val ratio = if (edit.turns % 2 == 0) image.width.toFloat()/image.height else image.height.toFloat()/image.width
                                 val x = (1 - minOf(1f, 1/ratio))/2
                                 val y = (1 - minOf(1f, ratio))/2
                                 edit = edit.copy(crop = Rect(x,y,1-x,1-y))
-                            }, enabled = !busy) { Text("1:1") }
-                            IconButton({ edit = edit.copy(crop = whole) }, enabled = !busy) { Icon(Icons.Rounded.CropFree, "Rimuovi ritaglio") }
-                            if (m.video) IconButton({ edit = edit.copy(mute = !edit.mute) }, enabled = !busy) {
-                                Icon(if (edit.mute) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
-                                    if (edit.mute) "Ripristina audio" else "Rimuovi audio")
                             }
+                            Action(Icons.Rounded.CropFree, "Intera", Modifier.weight(1f), enabled = !busy) { edit = edit.copy(crop = whole) }
+                            if (m.video) Action(if (edit.mute) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                                if (edit.mute) "Senza audio" else "Audio", Modifier.weight(1f),
+                                if (edit.mute) DF.Primary else DF.Text, !busy) { edit = edit.copy(mute = !edit.mute) }
                         }
                         if (m.video && m.duration > 0) {
-                            Text("Taglia · ${stamp(edit.start)} – ${stamp(edit.end)}")
-                            RangeSlider(edit.start.toFloat()..edit.end.toFloat(), { range ->
+                            Text("Taglia · ${stamp(edit.start)} – ${stamp(edit.end)}", Modifier.padding(top = 10.dp), DF.Text, style = type.titleSmall)
+                            GoldRange(edit.start.toFloat()..edit.end.toFloat(), { range ->
                                 val start = range.start.toLong()
                                 val end = range.endInclusive.toLong().coerceAtMost(m.duration)
                                 if (end - start >= minOf(250L, m.duration)) {
                                     seek = if (start != edit.start) start else (end - 40).coerceAtLeast(0)
                                     edit = edit.copy(start = start, end = end)
                                 }
-                            }, Modifier.widthIn(max = 540.dp), enabled = !busy, valueRange = 0f..m.duration.toFloat())
+                            }, Modifier.widthIn(max = 540.dp), !busy, 0f..m.duration.toFloat())
                         }
                     }
                 }
                 if (landscape) Row {
                     preview(Modifier.weight(1f).fillMaxHeight())
-                    tools(Modifier.width(268.dp).align(Alignment.CenterVertically))
+                    tools(Modifier.width(300.dp).align(Alignment.CenterVertically))
                 } else Column {
                     preview(Modifier.fillMaxWidth().weight(1f))
                     tools(Modifier.fillMaxWidth().heightIn(max = this@BoxWithConstraints.maxHeight * .54f))
@@ -164,20 +167,18 @@ private fun CropPreview(image: Bitmap, crop: Rect, enabled: Boolean, change: (Re
             }
         }) {
             val r = Rect(size.width*crop.left, size.height*crop.top, size.width*crop.right, size.height*crop.bottom)
-            val shade = Path().apply {
-                fillType = PathFillType.EvenOdd
-                addRect(Rect(Offset.Zero, size))
-                addRect(r)
-            }
-            drawPath(shade, Color.Black.copy(.62f))
-            drawRect(Color.White, r.topLeft, r.size, style = Stroke(1.dp.toPx()))
+            clipRect(r.left, r.top, r.right, r.bottom, ClipOp.Difference) { drawRect(DF.Bg.copy(.7f)) }
+            drawRect(DF.Primary, r.topLeft, r.size, style = Stroke(2.dp.toPx()))
             for (i in 1..2) {
                 val x = r.left + r.width*i/3
                 val y = r.top + r.height*i/3
-                drawLine(Color.White.copy(.55f), Offset(x,r.top), Offset(x,r.bottom))
-                drawLine(Color.White.copy(.55f), Offset(r.left,y), Offset(r.right,y))
+                drawLine(DF.Secondary.copy(.45f), Offset(x,r.top), Offset(x,r.bottom))
+                drawLine(DF.Secondary.copy(.45f), Offset(r.left,y), Offset(r.right,y))
             }
-            for (p in listOf(r.topLeft,r.topRight,r.bottomLeft,r.bottomRight)) drawCircle(Color.White, 6.dp.toPx(), p)
+            for (p in listOf(r.topLeft,r.topRight,r.bottomLeft,r.bottomRight)) {
+                drawCircle(DF.Bg, 9.dp.toPx(), p)
+                drawCircle(DF.Primary, 7.dp.toPx(), p)
+            }
         }
     }
 }

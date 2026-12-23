@@ -38,6 +38,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.lifecycle.lifecycleScope
+import androidx.compose.ui.window.Dialog
 import coil3.*
 import coil3.request.crossfade
 import coil3.video.VideoFrameDecoder
@@ -51,7 +52,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var hub: Hub
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(SystemBarStyle.dark(0), SystemBarStyle.dark(0))
         hub = Hub(applicationContext, lifecycleScope)
         hub.start()
         setContent { Gallery(hub, ::access) }
@@ -75,13 +76,6 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun Gallery(h: Hub, refresh: () -> Unit) {
     val activity = androidx.activity.compose.LocalActivity.current as MainActivity
-    val dark = isSystemInDarkTheme()
-    val lightBars = !dark && h.viewer == null
-    DisposableEffect(lightBars) {
-        val style = if (lightBars) SystemBarStyle.light(0, 0) else SystemBarStyle.dark(0)
-        activity.enableEdgeToEdge(style, style)
-        onDispose {}
-    }
     val permission = rememberLauncherForActivityResult(RequestMultiplePermissions()) { refresh() }
     val legacy = rememberLauncherForActivityResult(RequestPermission()) {
         if (it) h.delete(h.confirm) else { h.confirm = emptyList(); h.toast = "Scrittura non consentita" }
@@ -106,9 +100,10 @@ private fun Gallery(h: Hub, refresh: () -> Unit) {
         })
     }
     BackHandler(h.viewer != null || h.route != Route() || h.selection.isNotEmpty() || h.searching) { h.back() }
-    MaterialTheme(colorScheme = if (dark) night else day) {
-        Surface(Modifier.fillMaxSize()) {
+    DueffeTheme {
+        Surface(Modifier.fillMaxSize(), color = DF.Bg) {
             Box(Modifier.fillMaxSize()) {
+                Aurora(still = h.viewer != null || h.slides != null)
                 if (h.intro) {
                     Guide(h::finishIntro)
                     return@Box
@@ -123,17 +118,24 @@ private fun Gallery(h: Hub, refresh: () -> Unit) {
                     }
                 }
                 if (h.infoOpen) Options(h, settings, request)
-                if (h.confirm.isNotEmpty()) AlertDialog(
-                    onDismissRequest = { h.confirm = emptyList() },
-                    title = { Text("Eliminare definitivamente?") },
-                    text = { Text("Elementi selezionati: " + h.confirm.size + ". Questa operazione è irreversibile.") },
-                    confirmButton = { TextButton(onClick = {
-                        if (Build.VERSION.SDK_INT <= 28) legacy.launch(WRITE_EXTERNAL_STORAGE) else h.delete(h.confirm)
-                    }) { Text("Elimina") } },
-                    dismissButton = { TextButton(onClick = { h.confirm = emptyList() }) { Text("Annulla") } }
-                )
+                if (h.confirm.isNotEmpty()) Dialog({ h.confirm = emptyList() }) {
+                    Column(Modifier.widthIn(max = 420.dp).card().padding(22.dp)) {
+                        Icon(Icons.Rounded.DeleteForever, null, Modifier.size(34.dp), DF.Error)
+                        Text("Eliminare definitivamente?", Modifier.padding(top = 14.dp, bottom = 8.dp),
+                            DF.Text, style = type.headlineSmall)
+                        Text("Elementi selezionati: " + h.confirm.size + ". Questa operazione è irreversibile.",
+                            color = DF.Muted, style = type.bodyMedium)
+                        Row(Modifier.padding(top = 22.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            GoldButton("Annulla", Modifier.weight(1f), filled = false) { h.confirm = emptyList() }
+                            GoldButton("Elimina", Modifier.weight(1f), danger = true) {
+                                if (Build.VERSION.SDK_INT <= 28) legacy.launch(WRITE_EXTERNAL_STORAGE) else h.delete(h.confirm)
+                            }
+                        }
+                    }
+                }
+                ToastHost(h, Modifier.align(Alignment.BottomCenter).safeDrawingPadding().padding(bottom = 104.dp))
                 LaunchedEffect(h.toast) {
-                    h.toast?.let { android.widget.Toast.makeText(activity, it, android.widget.Toast.LENGTH_SHORT).show() }
+                    if (h.toast != null) kotlinx.coroutines.delay(2600)
                     h.toast = null
                 }
             }

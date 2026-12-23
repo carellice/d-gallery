@@ -27,9 +27,12 @@ import kotlinx.coroutines.launch
 
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.time.YearMonth
@@ -38,16 +41,22 @@ private fun String.matchesText(q: String) = contains(q.trim(), ignoreCase = true
 
 @Composable
 private fun Empty(h: Hub) {
-    Column(Modifier.fillMaxSize().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center) {
+    val breath = rememberInfiniteTransition(label = "Respiro")
+        .animateFloat(0f, 1f, infiniteRepeatable(tween(3200, easing = Motion.Standard), RepeatMode.Reverse), label = "Respiro")
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp).padding(bottom = gridBottom()),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         val favorites = h.route.tab == 2 && h.query.isBlank() && h.filter == 0
-        Icon(if (favorites) Icons.Rounded.FavoriteBorder else Icons.Rounded.PhotoLibrary, null,
-            Modifier.size(54.dp), colors.primary)
-        Text(if (favorites) "Le tue preferite" else "Nessun elemento", Modifier.padding(12.dp),
-            fontFamily = book, fontSize = 23.sp)
-        if (h.filter != 0 || h.query.isNotEmpty()) TextButton({ h.filter = 0; h.query = "" }) { Text("Mostra tutto") }
+        Box(Modifier.reveal(0).graphicsLayer { scaleX = 1f + .05f * breath.value; scaleY = scaleX }.size(104.dp).card(28.dp),
+            contentAlignment = Alignment.Center) {
+            Icon(if (favorites) Icons.Rounded.FavoriteBorder else Icons.Rounded.PhotoLibrary, null, Modifier.size(46.dp), DF.Primary)
+        }
+        Spacer(Modifier.height(26.dp))
+        if (favorites) Headline("Le tue preferite", "preferite", type.headlineMedium, Modifier.reveal(1))
+        else Headline("Nessun elemento", "elemento", type.headlineMedium, Modifier.reveal(1))
+        Spacer(Modifier.height(16.dp))
+        if (h.filter != 0 || h.query.isNotEmpty()) GoldButton("Mostra tutto", filled = false, dense = true) { h.filter = 0; h.query = "" }
         else Text(if (favorites) "Tocca il cuore nel visore per ritrovarle qui." else "Qui appariranno le foto e i video del dispositivo.",
-            color = colors.onSurfaceVariant)
+            Modifier.reveal(2), DF.Muted, style = type.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 
@@ -62,31 +71,41 @@ fun Folders(h: Hub) {
     }
     val memories = groups ?: return
     if (folders.isEmpty()) { Empty(h); return }
-    LazyVerticalGrid(GridCells.Adaptive(146.dp), contentPadding = PaddingValues(16.dp, 8.dp, 16.dp, gridBottom()),
-        horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
+    LazyVerticalGrid(GridCells.Adaptive(150.dp), contentPadding = PaddingValues(20.dp, 4.dp, 20.dp, gridBottom()),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (h.query.isBlank() && memories.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
             Column {
-                Text("Ricordi", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-                LazyRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    items(memories) { group ->
-                        Box(thumbnail(h, group.first()).width(256.dp).height(138.dp).clip(RoundedCornerShape(22.dp))
-                            .background(colors.surfaceVariant).clickable { h.viewer = ViewerState(group, 0) }) {
+                Text("Ricordi", color = DF.Text, style = type.headlineSmall)
+                Text("Un mese alla volta", color = DF.Muted, style = type.bodyMedium)
+                // Le schede arrivano al bordo dello schermo anche se la pagina ha un margine.
+                LazyRow(Modifier.padding(top = 14.dp).layout { m, c ->
+                    val edge = 20.dp.roundToPx()
+                    val row = m.measure(c.copy(minWidth = 0, maxWidth = c.maxWidth + edge * 2))
+                    layout(c.maxWidth, row.height) { row.place(-edge, 0) }
+                }, contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    itemsIndexed(memories) { i, group ->
+                        Box(Modifier.reveal(i).then(thumbnail(h, group.first())).press { h.viewer = ViewerState(group, 0) }
+                            .width(196.dp).height(224.dp).card()) {
                             Picture(group.first(), Modifier.fillMaxSize())
-                            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(.74f)))))
-                            Text(MediaStoreRepo.monthLabel(group.first().date), Modifier.align(Alignment.BottomStart).padding(16.dp),
-                                color = Color.White, fontFamily = book, fontSize = 22.sp)
+                            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(.45f to Color.Transparent, 1f to DF.Bg.copy(.94f))))
+                            Column(Modifier.align(Alignment.BottomStart).padding(18.dp)) {
+                                Text(MediaStoreRepo.monthLabel(group.first().date), color = DF.Text, style = type.headlineSmall)
+                                Spacer(Modifier.height(6.dp))
+                                Pill(count(group.size, "foto", "foto"))
+                            }
                         }
                     }
                 }
-                Text("Cartelle", Modifier.padding(top = 24.dp), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text("Cartelle", Modifier.padding(top = 26.dp), DF.Text, style = type.headlineSmall)
             }
         }
-        items(folders, key = { it.id }) { album ->
-            Column(Modifier.animateItem().clip(RoundedCornerShape(16.dp)).clickable { h.navigate(Route(1, album.id)) }) {
-                Picture(album.items.first(), Modifier.fillMaxWidth().aspectRatio(1.12f).clip(RoundedCornerShape(18.dp)).background(colors.surfaceVariant))
-                Text(album.name, Modifier.padding(top = 9.dp, start = 5.dp), fontWeight = FontWeight.SemiBold,
+        itemsIndexed(folders, key = { _, it -> it.id }) { i, album ->
+            Column(Modifier.animateItem().reveal(i).press { h.navigate(Route(1, album.id)) }.card().padding(8.dp)) {
+                Picture(album.items.first(), Modifier.fillMaxWidth().aspectRatio(1.12f).clip(RoundedCornerShape(19.dp)).background(DF.SurfaceHigher))
+                Text(album.name, Modifier.padding(start = 8.dp, end = 8.dp, top = 10.dp), DF.Text, style = type.titleMedium,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(album.items.size.toString(), Modifier.padding(start = 5.dp), color = colors.onSurfaceVariant, fontSize = 14.sp)
+                Text(count(album.items.size, "elemento", "elementi"), Modifier.padding(start = 8.dp, top = 2.dp, bottom = 6.dp),
+                    DF.Muted, style = type.bodySmall)
             }
         }
     }
@@ -128,15 +147,10 @@ fun Timeline(h: Hub, route: Route) {
         value = withContext(Dispatchers.Default) { timeline(source, favorites, query, kind) }
     }
     Column {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf("Tutto", "Foto", "Video").forEachIndexed { index, label ->
-                val active = kind == index
-                val fill by animateColorAsState(if (active) colors.primary else colors.surfaceVariant, label = "Filtro")
-                val text by animateColorAsState(if (active) colors.onPrimary else colors.onSurfaceVariant, label = "Etichetta")
-                Text(label, Modifier.clip(CircleShape).background(fill).clickable(enabled = h.selection.isEmpty()) {
-                    h.filter = index
-                }.padding(horizontal = 16.dp, vertical = 10.dp), color = text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Chip(label, kind == index, enabled = h.selection.isEmpty()) { h.filter = index }
             }
             Spacer(Modifier.weight(1f))
             Tool(Icons.Rounded.GridView, "Dimensione miniature") {
@@ -167,14 +181,14 @@ fun Timeline(h: Hub, route: Route) {
                             }
                         } while (event.changes.any { it.pressed })
                     }
-                }, contentPadding = PaddingValues(10.dp, 0.dp, 10.dp, gridBottom()),
+                }, contentPadding = PaddingValues(14.dp, 0.dp, 14.dp, gridBottom()),
                 horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 page.sections.forEach { section ->
                     item(key = "day" + page.list[section.start].key, span = { GridItemSpan(maxLineSpan) }, contentType = "date") {
-                        Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 14.dp, bottom = 7.dp),
+                        Row(Modifier.fillMaxWidth().padding(start = 6.dp, end = 6.dp, top = 18.dp, bottom = 10.dp),
                             verticalAlignment = Alignment.CenterVertically) {
-                            Text(section.date, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, fontSize = 18.sp)
-                            Text(section.count.toString(), color = colors.onSurfaceVariant, fontSize = 14.sp)
+                            Text(section.date, color = DF.Text, style = type.titleLarge)
+                            Pill(section.count.toString(), Modifier.padding(start = 10.dp))
                         }
                     }
                     items(section.count, key = { page.list[section.start + it].key }, contentType = { "media" }) { i ->
@@ -192,6 +206,8 @@ fun Timeline(h: Hub, route: Route) {
         }
     }
 }
+
+private val handle = RoundedCornerShape(18.dp, 0.dp, 0.dp, 18.dp)
 
 @Composable
 private fun DateHandle(page: Page, state: LazyGridState, modifier: Modifier) {
@@ -211,7 +227,7 @@ private fun DateHandle(page: Page, state: LazyGridState, modifier: Modifier) {
             if (dragging) {
                 val section = page.sections[(fraction * starts.lastIndex + .5f).toInt()]
                 Text(MediaStoreRepo.dayLabel(page.list[section.start].date, true),
-                    Modifier.background(colors.primary, CircleShape).padding(14.dp, 9.dp), color = colors.onPrimary)
+                    Modifier.background(gold, CircleShape).padding(16.dp, 10.dp), DF.OnPrimary, style = type.labelLarge)
             }
             Box(Modifier.size(42.dp, 52.dp).draggable(
                 state = rememberDraggableState { delta ->
@@ -222,8 +238,8 @@ private fun DateHandle(page: Page, state: LazyGridState, modifier: Modifier) {
                 onDragStopped = { position = -1f }
             ), contentAlignment = Alignment.CenterEnd) {
                 Icon(Icons.Rounded.UnfoldMore, "Scorri per data", Modifier.size(29.dp, 46.dp)
-                    .background(if (dragging) colors.primary else colors.surface.copy(.94f), RoundedCornerShape(18.dp, 0.dp, 0.dp, 18.dp)),
-                    tint = if (dragging) colors.onPrimary else colors.primary)
+                    .background(if (dragging) DF.Primary else DF.SurfaceHigher, handle).border(1.dp, DF.LineStrong, handle),
+                    tint = if (dragging) DF.OnPrimary else DF.Primary)
             }
         }
     }
@@ -233,20 +249,22 @@ private fun DateHandle(page: Page, state: LazyGridState, modifier: Modifier) {
 private fun Tile(m: Media, h: Hub, modifier: Modifier, open: () -> Unit) {
     val selected = m.key in h.selection
     val inset by animateDpAsState(if (selected) 7.dp else 0.dp, spring(.65f), label = "Selezione")
-    val shape = RoundedCornerShape(11.dp)
-    Box(modifier.then(thumbnail(h, m)).clip(shape).background(if (selected) colors.primaryContainer else colors.surfaceVariant)
-        .combinedClickable(onLongClick = { h.toggleSelect(m) }, onClick = {
-            if (h.selection.isEmpty()) open() else h.toggleSelect(m)
-        })) {
-        Picture(m, Modifier.fillMaxSize().padding(inset.coerceAtLeast(0.dp)).clip(shape))
-        if (m.video) Row(Modifier.align(Alignment.BottomStart).padding(5.dp)
-            .background(Color.Black.copy(.65f), CircleShape).padding(5.dp, 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Rounded.PlayArrow, "Video", Modifier.size(14.dp), Color.White)
-            Text(MediaStoreRepo.duration(m.duration), color = Color.White, fontSize = 11.sp, maxLines = 1)
+    val shape = RoundedCornerShape(14.dp)
+    Box(modifier.then(thumbnail(h, m)).semantics { this.selected = selected }.press(onLongClick = { h.toggleSelect(m) }) {
+        if (h.selection.isEmpty()) open() else h.toggleSelect(m)
+    }.clip(shape).background(DF.SurfaceHigh).then(if (selected) Modifier.border(2.dp, DF.Primary, shape) else Modifier)) {
+        Picture(m, Modifier.fillMaxSize().padding(inset.coerceAtLeast(0.dp)).clip(RoundedCornerShape(if (selected) 9.dp else 14.dp)))
+        if (m.video) Row(Modifier.align(Alignment.BottomStart).padding(6.dp)
+            .background(DF.Bg.copy(.78f), CircleShape).padding(start = 5.dp, end = 8.dp, top = 2.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.PlayArrow, "Video", Modifier.size(14.dp), DF.Primary)
+            Text(MediaStoreRepo.duration(m.duration), color = DF.Text, style = type.labelSmall, maxLines = 1)
         }
-        if (h.isFavorite(m)) Icon(Icons.Rounded.Favorite, "Preferito", Modifier.padding(6.dp).size(19.dp), rose)
-        androidx.compose.animation.AnimatedVisibility(selected, Modifier.align(Alignment.TopEnd), enter = scaleIn(), exit = scaleOut()) {
-            Icon(Icons.Rounded.CheckCircle, "Selezionato", Modifier.padding(3.dp).background(Color.White, CircleShape), Color(0xFF006B58))
+        if (h.isFavorite(m)) Icon(Icons.Rounded.Favorite, "Preferito", Modifier.padding(6.dp).size(22.dp)
+            .background(DF.Bg.copy(.7f), CircleShape).padding(4.dp), DF.Primary)
+        androidx.compose.animation.AnimatedVisibility(selected, Modifier.align(Alignment.TopEnd),
+            enter = scaleIn(spring(.42f, 380f)), exit = scaleOut()) {
+            Icon(Icons.Rounded.Check, "Selezionato", Modifier.padding(6.dp).size(24.dp).background(gold, CircleShape).padding(4.dp), DF.OnPrimary)
         }
     }
 }

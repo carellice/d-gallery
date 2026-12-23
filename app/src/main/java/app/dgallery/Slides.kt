@@ -43,6 +43,8 @@ internal class SlideContent(private val context: Context, private val slides: Sl
                     val range = request.requestHeaders.entries.find { it.key.equals("Range", true) }?.value
                     stream(slides.media[index], range)
                 }
+                path == "fonts/inter.ttf" -> WebResourceResponse("font/ttf", null, context.resources.openRawResource(R.font.inter))
+                path == "fonts/bricolage.ttf" -> WebResourceResponse("font/ttf", null, context.resources.openRawResource(R.font.bricolage))
                 else -> {
                     val type = when (path) {
                         "index.html" -> "text/html"

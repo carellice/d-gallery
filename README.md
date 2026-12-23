@@ -43,9 +43,9 @@ Tieni premuta una miniatura per selezionare più elementi. Puoi condividerli, ag
 
 ## Sul tablet
 
-La barra laterale offre le tre sezioni e scorciatoie per le cartelle principali. La griglia regola il numero di colonne in base allo spazio disponibile. Il tema segue quello del sistema.
+La barra laterale offre le tre sezioni e scorciatoie per le cartelle principali. La griglia regola il numero di colonne in base allo spazio disponibile. La grafica segue il design system Dueffe: solo tema scuro, testo avorio e accento oro.
 
-<img src="docs/screenshots/tablet.png" width="95%" alt="Galleria su tablet">
+<img src="docs/screenshots/tablet.png" width="60%" alt="Galleria su tablet">
 
 Le schermate mostrano illustrazioni di prova. L’app legge i contenuti autorizzati tramite MediaStore. Funziona offline e non carica i file su un server. Il controllo degli aggiornamenti da GitHub si avvia dalle opzioni.
 
@@ -55,4 +55,4 @@ Servono JDK 17 e Android SDK 36. Esegui `./gradlew :app:assembleDebug` e, con un
 
 ## Licenza
 
-[MIT](LICENSE)
+[MIT](LICENSE). I font Bricolage Grotesque e Inter sono distribuiti con licenza [SIL OFL 1.1](https://openfontlicense.org).
