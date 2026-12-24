@@ -108,7 +108,9 @@ private fun Skeleton() {
 
 @Composable
 private fun Header(h: Hub) {
-    val folder = h.albums.find { it.id == h.route.folder }
+    val folder = h.folder(h.route.folder)
+    val bin = h.route.folder == TRASH
+    val group = h.groups.find { it.album.id == h.route.folder }
     val title = folder?.name ?: sections[h.route.tab].first
     val detail = when {
         !h.loaded -> ""
@@ -154,7 +156,11 @@ private fun Header(h: Hub) {
                     else Headline(title, title, type.displaySmall)
                     Text(detail, Modifier.padding(top = 2.dp), DF.Muted, style = type.bodyMedium, maxLines = 1)
                 }
-                if (h.route != Route(1) && h.all.isNotEmpty()) {
+                if (group != null) Tool(Icons.Rounded.Edit, "Cambia nome", DF.Primary) { h.naming = group.subject }
+                if (bin && h.trash.isNotEmpty() && android.os.Build.VERSION.SDK_INT >= 30) {
+                    Tool(Icons.Rounded.DeleteForever, "Svuota cestino", DF.Error) { h.erase(h.trash) }
+                }
+                if (h.route != Route(1) && !bin && h.all.isNotEmpty()) {
                     Tool(Icons.Rounded.Slideshow, "Presentazione", DF.Primary) {
                         val items = when {
                             h.route.folder != null -> folder?.items.orEmpty()
@@ -197,6 +203,10 @@ private fun Sidebar(h: Hub, selecting: Boolean) {
             }
         }
         Text("Album", Modifier.padding(start = 10.dp, top = 20.dp, bottom = 6.dp), DF.Text, style = type.titleMedium)
+        if (h.hasTrash) Entry(h.route.folder == TRASH, { h.navigate(Route(1, TRASH)) }) { tint ->
+            Icon(Icons.Rounded.DeleteOutline, null, Modifier.padding(horizontal = 4.dp).size(24.dp), tint)
+            Text("Cestino", Modifier.padding(start = 10.dp), tint, style = type.labelLarge)
+        }
         h.albums.take(10).forEach { a ->
             Entry(h.route.folder == a.id, { h.navigate(Route(1, a.id)) }) { tint ->
                 Picture(a.items.first(), Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)))
@@ -249,6 +259,10 @@ private fun BottomNav(h: Hub) {
 @Composable
 private fun Actions(h: Hub) {
     Row(Modifier.fillMaxSize().padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (h.route.folder == TRASH) {
+            TrashActions(h) { h.selected() }
+            return@Row
+        }
         Action(Icons.Rounded.Share, "Condividi", Modifier.weight(1f)) { h.share(h.selected()) }
         val fav = h.selection.isNotEmpty() && h.favorites.containsAll(h.selection)
         Action(if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "Preferiti", Modifier.weight(1f), DF.Primary) {
@@ -257,4 +271,42 @@ private fun Actions(h: Hub) {
         }
         Action(Icons.Rounded.DeleteOutline, "Elimina", Modifier.weight(1f), DF.Error) { h.remove(h.selected()) }
     }
+}
+
+/** Nel cestino si può solo riprendere o eliminare per sempre. Android chiede conferma per entrambe. */
+@Composable
+internal fun RowScope.TrashActions(h: Hub, items: () -> List<Media>) {
+    if (android.os.Build.VERSION.SDK_INT < 30) return
+    Action(Icons.Rounded.RestoreFromTrash, "Ripristina", Modifier.weight(1f), DF.Primary) { h.restore(items()) }
+    Action(Icons.Rounded.DeleteForever, "Elimina per sempre", Modifier.weight(1f), DF.Error) { h.erase(items()) }
+}
+
+/** Il nome di una persona o di un animale. */
+@Composable
+fun NameDialog(h: Hub, subject: Subject) {
+    var name by remember(subject.id) { mutableStateOf(subject.name) }
+    val focus = remember { FocusRequester() }
+    androidx.compose.ui.window.Dialog({ h.naming = null }) {
+        Column(Modifier.widthIn(max = 420.dp).card().padding(22.dp)) {
+            Text(if (subject.animal) "Come si chiama questo animale?" else "Chi è?", color = DF.Text, style = type.headlineSmall)
+            val shape = RoundedCornerShape(16.dp)
+            BasicTextField(name, { name = it }, Modifier.padding(top = 16.dp).fillMaxWidth().height(52.dp).clip(shape).background(DF.Bg)
+                .border(1.dp, DF.Primary, shape).focusRequester(focus), singleLine = true, textStyle = type.bodyLarge.copy(color = DF.Text),
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Words, imeAction = androidx.compose.ui.text.input.ImeAction.Done),
+                keyboardActions = androidx.compose.foundation.text.KeyboardActions { h.rename(subject, name) },
+                cursorBrush = SolidColor(DF.Primary), decorationBox = { field ->
+                    Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.CenterStart) {
+                        if (name.isEmpty()) Text("Nome", color = DF.Muted, style = type.bodyLarge)
+                        field()
+                    }
+                })
+            Text("Due gruppi con lo stesso nome diventano uno solo.", Modifier.padding(top = 10.dp), DF.Muted, style = type.bodySmall)
+            Row(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GoldButton("Annulla", Modifier.weight(1f), filled = false) { h.naming = null }
+                GoldButton("Salva", Modifier.weight(1f)) { h.rename(subject, name) }
+            }
+        }
+    }
+    LaunchedEffect(Unit) { focus.requestFocus() }
 }

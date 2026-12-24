@@ -118,6 +118,18 @@ private fun Gallery(h: Hub, refresh: () -> Unit) {
                     }
                 }
                 if (h.infoOpen) Options(h, settings, request)
+                h.naming?.let { NameDialog(h, it) }
+                if (h.forgetting) Dialog({ h.forgetting = false }) {
+                    Column(Modifier.widthIn(max = 420.dp).card().padding(22.dp)) {
+                        Text("Cancellare volti e nomi?", color = DF.Text, style = type.headlineSmall)
+                        Text("Spariscono i gruppi e i nomi che hai dato, e il riconoscimento si spegne. Le foto non si toccano.",
+                            Modifier.padding(top = 8.dp), DF.Muted, style = type.bodyMedium)
+                        Row(Modifier.padding(top = 22.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            GoldButton("Annulla", Modifier.weight(1f), filled = false) { h.forgetting = false }
+                            GoldButton("Cancella", Modifier.weight(1f), danger = true) { h.forgetFaces() }
+                        }
+                    }
+                }
                 if (h.confirm.isNotEmpty()) Dialog({ h.confirm = emptyList() }) {
                     Column(Modifier.widthIn(max = 420.dp).card().padding(22.dp)) {
                         Icon(Icons.Rounded.DeleteForever, null, Modifier.size(34.dp), DF.Error)

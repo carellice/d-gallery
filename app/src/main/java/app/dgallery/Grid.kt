@@ -46,16 +46,18 @@ private fun Empty(h: Hub) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp).padding(bottom = gridBottom()),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         val favorites = h.route.tab == 2 && h.query.isBlank() && h.filter == 0
+        val bin = h.route.folder == TRASH && h.query.isBlank() && h.filter == 0
         Box(Modifier.reveal(0).graphicsLayer { scaleX = 1f + .05f * breath.value; scaleY = scaleX }.size(104.dp).card(28.dp),
             contentAlignment = Alignment.Center) {
-            Icon(if (favorites) Icons.Rounded.FavoriteBorder else Icons.Rounded.PhotoLibrary, null, Modifier.size(46.dp), DF.Primary)
+            Icon(if (favorites) Icons.Rounded.FavoriteBorder else if (bin) Icons.Rounded.DeleteOutline else Icons.Rounded.PhotoLibrary, null, Modifier.size(46.dp), DF.Primary)
         }
         Spacer(Modifier.height(26.dp))
         if (favorites) Headline("Le tue preferite", "preferite", type.headlineMedium, Modifier.reveal(1))
+        else if (bin) Headline("Il cestino è vuoto", "vuoto", type.headlineMedium, Modifier.reveal(1))
         else Headline("Nessun elemento", "elemento", type.headlineMedium, Modifier.reveal(1))
         Spacer(Modifier.height(16.dp))
         if (h.filter != 0 || h.query.isNotEmpty()) GoldButton("Mostra tutto", filled = false, dense = true) { h.filter = 0; h.query = "" }
-        else Text(if (favorites) "Tocca il cuore nel visore per ritrovarle qui." else "Qui appariranno le foto e i video del dispositivo.",
+        else Text(if (favorites) "Tocca il cuore nel visore per ritrovarle qui." else if (bin) "Quello che elimini resta qui per 30 giorni." else "Qui appariranno le foto e i video del dispositivo.",
             Modifier.reveal(2), DF.Muted, style = type.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
@@ -70,19 +72,21 @@ fun Folders(h: Hub) {
         }
     }
     val memories = groups ?: return
-    if (folders.isEmpty()) { Empty(h); return }
+    val subjects = remember(h.groups, h.query) { h.groups.filter { h.query.isBlank() || it.subject.name.matchesText(h.query) } }
+    val browsing = h.query.isBlank()
+    if (folders.isEmpty() && subjects.isEmpty() && (!browsing || h.trash.isEmpty())) { Empty(h); return }
     LazyVerticalGrid(GridCells.Adaptive(150.dp), contentPadding = PaddingValues(20.dp, 4.dp, 20.dp, gridBottom()),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        if (h.query.isBlank() && memories.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
-            Column {
+        // In cima: sotto persone e cartelle non si troverebbe.
+        if (browsing && h.hasTrash) item(key = "Cestino", span = { GridItemSpan(maxLineSpan) }) {
+            Shelf(Icons.Rounded.DeleteOutline, "Cestino",
+                if (h.trash.isEmpty()) "Vuoto · gli elementi restano 30 giorni" else count(h.trash.size, "elemento", "elementi") + " · restano 30 giorni") { h.navigate(Route(1, TRASH)) }
+        }
+        if (browsing && memories.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+            Column(Modifier.padding(top = 8.dp)) {
                 Text("Ricordi", color = DF.Text, style = type.headlineSmall)
                 Text("Un mese alla volta", color = DF.Muted, style = type.bodyMedium)
-                // Le schede arrivano al bordo dello schermo anche se la pagina ha un margine.
-                LazyRow(Modifier.padding(top = 14.dp).layout { m, c ->
-                    val edge = 20.dp.roundToPx()
-                    val row = m.measure(c.copy(minWidth = 0, maxWidth = c.maxWidth + edge * 2))
-                    layout(c.maxWidth, row.height) { row.place(-edge, 0) }
-                }, contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                LazyRow(Modifier.padding(top = 14.dp).bleed(), contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     itemsIndexed(memories) { i, group ->
                         Box(Modifier.reveal(i).then(thumbnail(h, group.first())).press { h.viewer = ViewerState(group, 0) }
                             .width(196.dp).height(224.dp).card()) {
@@ -96,7 +100,27 @@ fun Folders(h: Hub) {
                         }
                     }
                 }
-                Text("Cartelle", Modifier.padding(top = 26.dp), DF.Text, style = type.headlineSmall)
+            }
+        }
+        listOf("Persone" to false, "Animali" to true).forEach { (title, animal) ->
+            val shown = subjects.filter { it.subject.animal == animal }
+            if (shown.isNotEmpty()) item(key = title, span = { GridItemSpan(maxLineSpan) }) {
+                Column(Modifier.padding(top = 14.dp)) {
+                    Text(title, color = DF.Text, style = type.headlineSmall)
+                    LazyRow(Modifier.padding(top = 14.dp).bleed(), contentPadding = PaddingValues(horizontal = 20.dp),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                        itemsIndexed(shown, key = { _, it -> it.album.id }) { i, group -> Face(group, Modifier.reveal(i)) { h.navigate(Route(1, group.album.id)) } }
+                    }
+                }
+            }
+        }
+        if (browsing) item(key = "Riquadri", span = { GridItemSpan(maxLineSpan) }) {
+            Column(Modifier.padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                val scan = h.progress
+                if (!h.recognize) Shelf(Icons.Rounded.Face, "Persone e animali", "Raggruppa le foto per volto, sul telefono. Tocca per attivare.") { h.toggleRecognize() }
+                else if (scan != null) Shelf(Icons.Rounded.Face, "Cerco persone e animali", "${scan.first} di ${scan.second} · continua finché l’app è aperta")
+                else if (h.groups.isEmpty()) Shelf(Icons.Rounded.Face, "Persone e animali", "Chi compare in almeno due foto apparirà qui.")
+                if (folders.isNotEmpty()) Text("Cartelle", Modifier.padding(top = 14.dp), DF.Text, style = type.headlineSmall)
             }
         }
         itemsIndexed(folders, key = { _, it -> it.id }) { i, album ->
@@ -108,6 +132,38 @@ fun Folders(h: Hub) {
                     DF.Muted, style = type.bodySmall)
             }
         }
+    }
+}
+
+/** Le schede arrivano al bordo dello schermo anche se la pagina ha un margine. */
+private fun Modifier.bleed() = layout { m, c ->
+    val edge = 20.dp.roundToPx()
+    val row = m.measure(c.copy(minWidth = 0, maxWidth = c.maxWidth + edge * 2))
+    layout(c.maxWidth, row.height) { row.place(-edge, 0) }
+}
+
+@Composable
+private fun Face(group: Group, modifier: Modifier, open: () -> Unit) {
+    Column(modifier.press(onClick = open).width(92.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        val shape = Modifier.size(88.dp).clip(CircleShape).background(DF.SurfaceHigher).border(1.dp, DF.LineStrong, CircleShape)
+        group.subject.cover?.let { Image(it, null, shape, contentScale = androidx.compose.ui.layout.ContentScale.Crop) } ?: Box(shape)
+        Text(group.subject.name.ifEmpty { "Dai un nome" }, Modifier.padding(top = 8.dp),
+            if (group.subject.name.isEmpty()) DF.Primary else DF.Text, style = type.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(count(group.album.items.size, "elemento", "elementi"), color = DF.Muted, style = type.bodySmall, maxLines = 1)
+    }
+}
+
+/** Riquadro largo quanto la pagina, tra i ricordi e le cartelle. */
+@Composable
+private fun Shelf(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, detail: String, open: (() -> Unit)? = null) {
+    Row((if (open != null) Modifier.press(.97f, onClick = open) else Modifier).fillMaxWidth().card(22.dp).padding(16.dp, 14.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(icon, null, Modifier.size(26.dp), DF.Primary)
+        Column(Modifier.weight(1f).padding(start = 14.dp)) {
+            Text(title, color = DF.Text, style = type.titleMedium)
+            Text(detail, Modifier.padding(top = 2.dp), DF.Muted, style = type.bodySmall)
+        }
+        if (open != null) Icon(Icons.Rounded.ChevronRight, null, Modifier.size(20.dp), DF.Muted)
     }
 }
 
@@ -139,7 +195,7 @@ internal fun timeline(source: List<Media>, favorites: Set<String>?, q: String, k
 
 @Composable
 fun Timeline(h: Hub, route: Route) {
-    val source = if (route.folder == null) h.all else h.albums.find { it.id == route.folder }?.items.orEmpty()
+    val source = if (route.folder == null) h.all else h.folder(route.folder)?.items.orEmpty()
     val favorites = h.favorites.takeIf { route.tab == 2 }
     val query = h.query
     val kind = h.filter
@@ -260,7 +316,9 @@ private fun Tile(m: Media, h: Hub, modifier: Modifier, open: () -> Unit) {
             Icon(Icons.Rounded.PlayArrow, "Video", Modifier.size(14.dp), DF.Primary)
             Text(MediaStoreRepo.duration(m.duration), color = DF.Text, style = type.labelSmall, maxLines = 1)
         }
-        if (h.isFavorite(m)) Icon(Icons.Rounded.Favorite, "Preferito", Modifier.padding(6.dp).size(22.dp)
+        if (m.expires > 0) Pill(count(MediaStoreRepo.daysLeft(m.expires), "giorno", "giorni"),
+            Modifier.align(Alignment.TopStart).padding(6.dp).background(DF.Bg.copy(.78f), CircleShape))
+        else if (h.isFavorite(m)) Icon(Icons.Rounded.Favorite, "Preferito", Modifier.padding(6.dp).size(22.dp)
             .background(DF.Bg.copy(.7f), CircleShape).padding(4.dp), DF.Primary)
         androidx.compose.animation.AnimatedVisibility(selected, Modifier.align(Alignment.TopEnd),
             enter = scaleIn(spring(.42f, 380f)), exit = scaleOut()) {

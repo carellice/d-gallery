@@ -1,1 +1,2 @@
-# Nessuna libreria con riflessione: bastano le regole di default.
+# La parte nativa di ONNX Runtime cerca le classi Java per nome.
+-keep class ai.onnxruntime.** { *; }

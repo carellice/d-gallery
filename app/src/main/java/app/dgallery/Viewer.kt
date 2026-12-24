@@ -182,6 +182,10 @@ fun Viewer(h: Hub, state: ViewerState) {
                 Row(Modifier.padding(horizontal = 20.dp).padding(bottom = 12.dp).widthIn(max = 420.dp).fillMaxWidth().height(68.dp)
                     .clip(shape).background(Brush.verticalGradient(listOf(DF.SurfaceHigh, DF.BgElevated))).border(1.dp, DF.Line, shape)
                     .padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (current.expires > 0) {
+                        TrashActions(h) { listOf(current) }
+                        return@Row
+                    }
                     Action(Icons.Rounded.Share, "Condividi", Modifier.weight(1f)) { h.share(listOf(current)) }
                     Action(Icons.Rounded.Edit, "Modifica", Modifier.weight(1f)) { editing = true }
                     val fav = h.isFavorite(current)

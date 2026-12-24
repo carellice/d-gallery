@@ -374,6 +374,11 @@ fun Options(h: Hub, settings: () -> Unit, request: () -> Unit) {
                 OptionRow(Icons.Rounded.AddPhotoAlternate, "Scegli altri elementi", "Accesso limitato") { h.infoOpen = false; request() }
                 Divider()
             }
+            OptionRow(Icons.Rounded.Face, "Persone e animali: " + if (h.recognize) "attivo" else "spento",
+                if (h.recognize) "Tocca per spegnere. Gruppi e nomi restano salvati." else "Tocca per raggruppare le foto per volto, tutto sul telefono.") { h.toggleRecognize() }
+            Divider()
+            OptionRow(Icons.Rounded.DeleteOutline, "Cancella volti e nomi") { h.infoOpen = false; h.forgetting = true }
+            Divider()
             OptionRow(Icons.Rounded.AutoAwesome, "Rivedi la guida") { h.infoOpen = false; h.intro = true }
             Divider()
             OptionRow(Icons.Rounded.Lock, "Permessi di accesso", click = settings)

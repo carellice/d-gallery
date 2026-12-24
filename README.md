@@ -19,11 +19,17 @@ Sul telefono la barra fluttuante permette di passare tra Galleria, Album e Prefe
 ## Trova una foto
 
 - **Galleria** mostra gli scatti per giorno. Scegli Tutto, Foto o Video. Tocca la griglia o usa due dita per cambiare la dimensione delle miniature.
-- **Album** raccoglie le cartelle e i ricordi degli ultimi dodici mesi con foto.
+- **Album** raccoglie il cestino, i ricordi degli ultimi dodici mesi con foto, le persone, gli animali e le cartelle.
 - **Preferiti** raccoglie le foto e i video contrassegnati con il cuore.
-- **Cerca** filtra per nome del file, album o mese. Nella pagina Album cerca tra i nomi delle cartelle.
+- **Cerca** filtra per nome del file, album o mese. Nella pagina Album cerca tra i nomi delle cartelle, delle persone e degli animali.
 
 Quando la griglia contiene più giorni e supera lo schermo, trascina la maniglia a destra. Durante lo scorrimento appare la data completa.
+
+## Persone e animali
+
+Nella pagina Album tocca **Persone e animali** per attivare il riconoscimento, spento finché non lo scegli. D Gallery cerca i volti e gli animali nelle foto e raggruppa quelli che si somigliano. Chi compare in almeno due foto ha la sua cartella. Aprila e tocca la matita per darle un nome. Se la stessa persona finisce in due gruppi, dai a entrambi lo stesso nome: diventano uno solo.
+
+La ricerca avviene sul telefono, mentre l’app è aperta, e riprende da dove era rimasta. Dei video guarda il primo fotogramma. Gli animali si riconoscono dall’aspetto complessivo, quindi due animali molto simili possono finire insieme. Volti e nomi restano fuori dai backup di Android. Dalle opzioni puoi spegnere il riconoscimento o usare **Cancella volti e nomi**.
 
 ## Modifica una copia
 
@@ -39,7 +45,7 @@ Il lettore locale in `app/src/main/assets/slides` deriva da [D Slideshow](https:
 
 Tocca una miniatura per aprirla. Alla chiusura, la foto o il video rientra nella miniatura corrente se è ancora visibile. Scorri di lato o scegli un fotogramma nella striscia di anteprime. Usa due dita o un doppio tocco per ingrandire una foto. Trascinala verso il basso per chiudere. Per un video premi Play e usa la barra per spostarti nel filmato.
 
-Tieni premuta una miniatura per selezionare più elementi. Puoi condividerli, aggiungerli ai preferiti o eliminarli. Da Android 11 l’app richiede lo spostamento nel cestino di sistema. Su Android 8–10 l’eliminazione è definitiva e richiede conferma.
+Tieni premuta una miniatura per selezionare più elementi. Puoi condividerli, aggiungerli ai preferiti o eliminarli. Da Android 11 finiscono nel **Cestino**, in cima alla pagina Album: ci restano 30 giorni, poi Android li elimina. Ogni miniatura mostra i giorni rimasti, e da lì puoi ripristinare, eliminare per sempre o svuotare tutto. Su Android 8–10 l’eliminazione è definitiva e richiede conferma.
 
 ## Sul tablet
 
@@ -55,4 +61,4 @@ Servono JDK 17 e Android SDK 36. Esegui `./gradlew :app:assembleDebug` e, con un
 
 ## Licenza
 
-[MIT](LICENSE). I font Bricolage Grotesque e Inter sono distribuiti con licenza [SIL OFL 1.1](https://openfontlicense.org).
+[MIT](LICENSE). Il riconoscimento usa [ONNX Runtime](https://onnxruntime.ai) (MIT) e i modelli [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) (MIT), [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface), [YOLOX-nano](https://github.com/Megvii-BaseDetection/YOLOX) e [DINOv2-small](https://huggingface.co/onnx-community/dinov2-small) (Apache 2.0). I font Bricolage Grotesque e Inter sono distribuiti con licenza [SIL OFL 1.1](https://openfontlicense.org).

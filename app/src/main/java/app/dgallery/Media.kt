@@ -3,6 +3,8 @@ package app.dgallery
 import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
+import android.os.Build
+import android.os.Bundle
 import android.provider.MediaStore
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -22,6 +24,8 @@ data class Media(
     val size: Long,
     val duration: Long,
     val mime: String,
+    /** Solo per ciò che sta nel cestino: quando Android lo elimina, in millisecondi. */
+    val expires: Long = 0,
 )
 
 data class Album(val id: String, val name: String, val items: List<Media>)
@@ -37,8 +41,18 @@ object MediaStoreRepo {
         return out
     }
 
+    /** Il cestino di sistema, da Android 11. Ogni elemento ci resta 30 giorni, poi lo elimina Android. */
+    fun trash(context: Context, photos: Boolean, clips: Boolean): List<Media> {
+        if (Build.VERSION.SDK_INT < 30) return emptyList()
+        val out = ArrayList<Media>()
+        if (photos) query(context, MediaStore.Images.Media.EXTERNAL_CONTENT_URI, video = false, out, trashed = true)
+        if (clips) query(context, MediaStore.Video.Media.EXTERNAL_CONTENT_URI, video = true, out, trashed = true)
+        out.sortByDescending { it.date }
+        return out
+    }
+
     @Suppress("DEPRECATION")
-    private fun query(context: Context, base: Uri, video: Boolean, out: MutableList<Media>) {
+    private fun query(context: Context, base: Uri, video: Boolean, out: MutableList<Media>, trashed: Boolean = false) {
         val cols = buildList {
             add(MediaStore.MediaColumns._ID)
             add(MediaStore.MediaColumns.DISPLAY_NAME)
@@ -52,8 +66,11 @@ object MediaStoreRepo {
             add(MediaStore.MediaColumns.SIZE)
             add(MediaStore.MediaColumns.MIME_TYPE)
             if (video) add(MediaStore.Video.VideoColumns.DURATION)
+            if (trashed) add(MediaStore.MediaColumns.DATE_EXPIRES)
         }.toTypedArray()
-        val cursor = context.contentResolver.query(base, cols, null, null, null) ?: error("Archivio non disponibile")
+        val cursor = (if (trashed) context.contentResolver.query(base, cols,
+            Bundle().apply { putInt(MediaStore.QUERY_ARG_MATCH_TRASHED, MediaStore.MATCH_ONLY) }, null)
+            else context.contentResolver.query(base, cols, null, null, null)) ?: error("Archivio non disponibile")
         cursor.use { c ->
             val id = c.getColumnIndexOrThrow(cols[0])
             val name = c.getColumnIndexOrThrow(cols[1])
@@ -85,6 +102,7 @@ object MediaStoreRepo {
                     size = c.getLong(size),
                     duration = if (dur >= 0) c.getLong(dur) else 0,
                     mime = c.getString(mime) ?: if (video) "video/*" else "image/*",
+                    expires = if (trashed) c.getLong(cols.lastIndex) * 1000 else 0,
                 )
             }
         }
@@ -109,6 +127,10 @@ object MediaStoreRepo {
         val f = if (sameYear && !withYear) "EEEE d MMMM" else "d MMMM yyyy"
         return SimpleDateFormat(f, Locale.ITALIAN).format(date).replaceFirstChar { it.uppercase() }
     }
+
+    /** Quanto resta nel cestino, arrotondato per eccesso. */
+    fun daysLeft(expires: Long, now: Long = System.currentTimeMillis()): Int =
+        ((expires - now + 86_399_999) / 86_400_000).coerceAtLeast(0).toInt()
 
     fun monthLabel(date: Long): String =
         SimpleDateFormat("LLLL yyyy", Locale.ITALIAN).format(date).replaceFirstChar { it.uppercase() }
