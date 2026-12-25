@@ -1,0 +1,254 @@
+import assert from 'node:assert/strict'
+import { spawn, execFileSync, type ChildProcess } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { request } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, before, test } from 'node:test'
+import sharp from 'sharp'
+import { bytes, dayLabel, daysLeft, duration, type Item, type State } from '../../shared/media.ts'
+
+const PORT = 18098
+const base = `http://127.0.0.1:${PORT}`
+const work = mkdtempSync(join(tmpdir(), 'dgallery-'))
+const media = join(work, 'media')
+let server: ChildProcess
+
+async function start() {
+  server = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', 'src/main.ts'],
+    { env: { ...process.env, DATA_DIR: join(work, 'data'), MEDIA_DIR: media, PORT: String(PORT), INVITE_CODE: 'prova' }, stdio: 'inherit' })
+  for (let i = 0; i < 100; i++) {
+    if (await fetch(`${base}/api/session`).then((r) => r.ok, () => false)) return
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  throw new Error('Il server non parte')
+}
+const stop = () => new Promise<void>((resolve) => { server.once('exit', () => resolve()); server.kill() })
+before(start)
+after(async () => { await stop(); rmSync(work, { recursive: true, force: true }) })
+
+type Client = { cookie: string }
+async function join_(username: string): Promise<Client> {
+  const r = await fetch(`${base}/api/register`, { method: 'POST', body: JSON.stringify({ username, password: 'segreta', invite: 'prova' }) })
+  assert.equal(r.status, 200)
+  return { cookie: r.headers.get('set-cookie')!.split(';')[0] }
+}
+const get = (c: Client, path: string, headers: Record<string, string> = {}) => fetch(base + path, { headers: { cookie: c.cookie, ...headers } })
+const post = async (c: Client, path: string, body: unknown) => {
+  const r = await fetch(base + path, { method: 'POST', headers: { cookie: c.cookie }, body: Buffer.isBuffer(body) ? new Uint8Array(body) : JSON.stringify(body) })
+  return { status: r.status, body: await r.json() as any }
+}
+const state = async (c: Client, since = '') => await (await get(c, `/api/state${since && `?since=${since}`}`)).json() as State
+/** Waits for the thumbnails: on Windows a file being read can't be moved or deleted. */
+const settle = async (c: Client) => { for (const i of (await state(c)).items) await get(c, `/api/media/${i.id}/thumb`) }
+const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex')
+const photo = (color: string, w = 1200, h = 800) => sharp({ create: { width: w, height: h, channels: 3, background: color } })
+  .withExif({ IFD2: { DateTimeOriginal: '2024:05:12 14:30:00', OffsetTimeOriginal: '+02:00' } }).jpeg().toBuffer()
+const upload = (c: Client, body: Buffer, q: Record<string, string>) => post(c, `/api/upload?${new URLSearchParams(q)}`, body)
+
+test('testi', () => {
+  const now = new Date(2026, 11, 25, 10).getTime()
+  assert.equal(dayLabel(new Date(2026, 11, 25, 0, 1).getTime(), false, now), 'Oggi')
+  assert.equal(dayLabel(new Date(2026, 11, 24, 23, 59).getTime(), false, now), 'Ieri')
+  assert.equal(dayLabel(new Date(2026, 11, 20).getTime(), false, now), 'Domenica 20 dicembre')
+  assert.equal(dayLabel(new Date(2025, 0, 2).getTime(), false, now), '2 gennaio 2025')
+  assert.equal(duration(71000), '1:11')
+  assert.equal(duration(3_671_000), '1:01:11')
+  assert.equal(bytes(3 * 2 ** 20), '3,0 MB')
+  assert.equal(daysLeft(now, now), 30)
+})
+
+test('account: codice di invito, nomi, accesso obbligatorio', async () => {
+  const anon = { cookie: '' }
+  assert.equal((await get(anon, '/api/state')).status, 401)
+  assert.equal((await post(anon, '/api/register', { username: 'mario', password: 'segreta', invite: 'no' })).status, 400)
+  assert.equal((await post(anon, '/api/register', { username: '../x', password: 'segreta', invite: 'prova' })).status, 400)
+  await join_('mario')
+  assert.equal((await post(anon, '/api/register', { username: 'MARIO', password: 'segreta', invite: 'prova' })).status, 400)
+  assert.equal((await post(anon, '/api/login', { username: 'mario', password: 'sbagliata' })).status, 401)
+})
+
+test('backup di una foto: verifica, copia identica, data, miniatura, niente doppioni', async () => {
+  const c = await join_('anna')
+  const body = await photo('#c33')
+  const hash = sha(body)
+  assert.deepEqual((await post(c, '/api/check', { hashes: [hash] })).body, { [hash]: { state: 'new', offset: 0 } })
+  const q = { name: 'IMG_1.jpg', album: 'Camera', hash, size: String(body.length), date: '1715517000123', favorite: '1' }
+  const { body: done } = await upload(c, body, q)
+  assert.equal(done.state, 'ok')
+  assert.deepEqual(readFileSync(join(media, 'anna/Camera/IMG_1.jpg')), body)
+  const first = await state(c)
+  const { hash: h, name, album, width, height, date, favorite, video, mime } = first.items[0]
+  assert.deepEqual({ h, name, album, width, height, date, favorite, video, mime },
+    { h: hash, name: 'IMG_1.jpg', album: 'Camera', width: 1200, height: 800, date: 1715517000123, favorite: true, video: false, mime: 'image/jpeg' })
+  // Same bytes with another name: one copy.
+  assert.deepEqual((await upload(c, body, { ...q, name: 'copia.jpg' })).body, { state: 'ok', id: done.id })
+  // Another photo with the same name: both stay.
+  const other = await photo('#3c3')
+  await upload(c, other, { name: 'IMG_1.jpg', album: 'Camera' })
+  assert.deepEqual(readdirSync(join(media, 'anna/Camera')).sort(), ['IMG_1 (2).jpg', 'IMG_1.jpg'])
+  const delta = await state(c, first.revision)
+  assert.equal(delta.reset, false)
+  assert.deepEqual(delta.items.map((i) => [i.name, i.date]), [['IMG_1 (2).jpg', Date.parse('2024-05-12T14:30:00+02:00')]])
+  assert.equal((await state(c, delta.revision)).items.length, 0)
+  const thumb = await get(c, `/api/media/${done.id}/thumb`)
+  const m = await sharp(await thumb.arrayBuffer()).metadata()
+  assert.deepEqual([m.format, m.width, m.height], ['webp', 720, 480])
+  assert.equal((await sharp(await (await get(c, `/api/media/${done.id}/preview`)).arrayBuffer()).metadata()).width, 1200)
+})
+
+test('un invio interrotto riprende, un file danneggiato non entra', async () => {
+  const c = await join_('bruno')
+  const body = await photo('#36c', 3000, 2000)
+  const hash = sha(body)
+  const half = Math.floor(body.length / 2)
+  const q = new URLSearchParams({ name: 'lunga.jpg', album: 'Camera', hash, size: String(body.length) })
+  // Declares the whole file, sends half and disappears.
+  await new Promise<void>((resolve) => {
+    const r = request(`${base}/api/upload?${q}`, { method: 'POST', headers: { cookie: c.cookie, 'content-length': body.length } })
+    r.on('error', () => resolve())
+    r.write(body.subarray(0, half), () => setTimeout(() => r.destroy(), 200))
+  })
+  await new Promise((r) => setTimeout(r, 300))
+  assert.equal((await state(c)).items.length, 0)
+  const { offset } = (await post(c, '/api/check', { hashes: [hash] })).body[hash]
+  assert.equal(offset, half)
+  const wrong = await upload(c, body, Object.fromEntries(q))
+  assert.deepEqual([wrong.status, wrong.body.offset], [409, half])
+  assert.equal((await upload(c, body.subarray(half), { ...Object.fromEntries(q), offset: String(half) })).body.state, 'ok')
+  assert.deepEqual(readFileSync(join(media, 'bruno/Camera/lunga.jpg')), body)
+  const bad = await upload(c, Buffer.concat([body, Buffer.from('x')]), { name: 'x.jpg', hash: sha(Buffer.from('altro')) })
+  assert.equal(bad.status, 422)
+  assert.equal((await upload(c, Buffer.from('<script>'), { name: 'x.svg' })).status, 415)
+  assert.equal((await upload(c, body, { name: '../../fuori.jpg', album: '../..' })).body.state, 'ok') // same bytes: already there
+  await upload(c, await photo('#111'), { name: '../../fuori.jpg', album: '../..' })
+  assert.ok(existsSync(join(media, 'bruno/Caricamenti/fuori.jpg')))
+  assert.deepEqual(readdirSync(join(media, 'bruno/.caricamenti')), [])
+})
+
+test('"ok" vale solo se il file è davvero sul disco', async () => {
+  const c = await join_('carla')
+  const body = await photo('#639')
+  const hash = sha(body)
+  await upload(c, body, { name: 'a.jpg', album: 'Camera', hash })
+  await settle(c)
+  const file = join(media, 'carla/Camera/a.jpg')
+  const ask = async () => (await post(c, '/api/check', { hashes: [hash] })).body[hash].state
+  assert.equal(await ask(), 'ok')
+  writeFileSync(file, body.subarray(0, 100))
+  assert.equal(await ask(), 'new')
+  rmSync(file)
+  assert.equal(await ask(), 'new')
+  assert.equal((await upload(c, body, { name: 'a.jpg', album: 'Camera', hash })).body.state, 'ok')
+  assert.equal((await state(c)).items.length, 1)
+  await settle(c)
+})
+
+test('cestino: ripristina, elimina, e il telefono non rimanda ciò che è stato eliminato', async () => {
+  const c = await join_('dario')
+  const body = await photo('#963')
+  const hash = sha(body)
+  const { id } = (await upload(c, body, { name: 'a.jpg', album: 'Camera', hash })).body
+  await settle(c)
+  const file = join(media, 'dario/Camera/a.jpg')
+  const ask = async () => (await post(c, '/api/check', { hashes: [hash] })).body[hash].state
+  await post(c, '/api/erase', { ids: [id] })
+  assert.ok(existsSync(file), 'fuori dal cestino non si elimina')
+  await post(c, '/api/trash', { ids: [id] })
+  assert.ok((await state(c)).items[0].trashedAt > 0)
+  assert.equal(await ask(), 'trashed')
+  await post(c, '/api/restore', { ids: [id] })
+  assert.equal(await ask(), 'ok')
+  await post(c, '/api/trash', { ids: [id] })
+  const { revision } = await state(c)
+  await post(c, '/api/erase', { ids: [id] })
+  assert.ok(!existsSync(file))
+  assert.equal(await ask(), 'erased')
+  assert.deepEqual((await state(c, revision)).gone, [id])
+  assert.equal((await upload(c, body, { name: 'a.jpg', album: 'Camera', hash })).body.state, 'ok')
+})
+
+test('ogni account vede solo le sue foto; chi riprende un nome non trova quelle di prima', async () => {
+  const a = await join_('elena')
+  const b = await join_('fabio')
+  const { id } = (await upload(a, await photo('#456'), { name: 'a.jpg', album: 'Camera' })).body
+  assert.equal((await state(b)).items.length, 0)
+  for (const what of ['thumb', 'preview', 'file']) assert.equal((await get(b, `/api/media/${id}/${what}`)).status, 404)
+  await settle(a)
+  assert.equal((await post(a, '/api/account/delete', { password: 'segreta' })).status, 200)
+  assert.equal((await get(a, '/api/state')).status, 401)
+  assert.equal((await state(await join_('elena'))).items.length, 0)
+  assert.equal(readdirSync(media).filter((d) => d.startsWith('elena (eliminato')).length, 1)
+})
+
+test('la cartella del server: file copiati a mano, spostati, tolti, disco non montato', async () => {
+  const c = await join_('gino')
+  const dir = join(media, 'gino')
+  mkdirSync(join(dir, 'Viaggi/Roma'), { recursive: true })
+  writeFileSync(join(dir, 'Viaggi/Roma/r.jpg'), await photo('#789'))
+  writeFileSync(join(dir, 'Viaggi/note.txt'), 'no')
+  mkdirSync(join(dir, '@eaDir'))
+  writeFileSync(join(dir, '@eaDir/t.jpg'), await photo('#999'))
+  await post(c, '/api/scan', {})
+  let { items } = await state(c)
+  assert.deepEqual(items.map((i) => [i.album, i.name]), [['Roma', 'r.jpg']])
+  const { id } = items[0]
+  await settle(c)
+  await post(c, '/api/favorite', { ids: [id], on: true })
+  renameSync(join(dir, 'Viaggi/Roma/r.jpg'), join(dir, 'Viaggi/spostata.jpg'))
+  await post(c, '/api/scan', {})
+  items = (await state(c)).items
+  assert.deepEqual(items.map((i) => [i.id, i.album, i.name, i.favorite]), [[id, 'Viaggi', 'spostata.jpg', true]])
+  // The whole folder empty: the library waits for the disk to come back.
+  renameSync(join(dir, 'Viaggi'), join(work, 'staccato'))
+  rmSync(join(dir, '@eaDir'), { recursive: true })
+  await post(c, '/api/scan', {})
+  assert.equal((await state(c)).items.length, 1)
+  assert.equal((await upload(c, await photo('#def'), { name: 'nuova.jpg', album: 'Camera' })).status, 503)
+  writeFileSync(join(dir, 'altra.jpg'), await photo('#abc'))
+  await post(c, '/api/scan', {})
+  assert.deepEqual((await state(c)).items.map((i) => i.name), ['altra.jpg'])
+  renameSync(join(work, 'staccato'), join(dir, 'Viaggi'))
+  await post(c, '/api/scan', {})
+  assert.equal((await state(c)).items.find((i: Item) => i.id === id)?.favorite, true)
+})
+
+test('HEIC: dritta, con la data, visibile in ogni browser', async () => {
+  const c = await join_('hugo')
+  const { id } = (await upload(c, readFileSync('test/foto.heic'), { name: 'foto.heic', album: 'Camera' })).body
+  const [i] = (await state(c)).items
+  assert.deepEqual([i.width, i.height, i.date, i.mime], [800, 1200, Date.parse('2025-03-04T05:06:07+01:00'), 'image/heic'])
+  const { data, info } = await sharp(await (await get(c, `/api/media/${id}/preview`)).arrayBuffer()).raw().toBuffer({ resolveWithObject: true })
+  assert.deepEqual([info.width, info.height], [800, 1200])
+  // Turned clockwise: the blue half, on the left of the sensor, is on top.
+  const at = (x: number, y: number) => [...data.subarray((y * info.width + x) * 3, (y * info.width + x) * 3 + 3)]
+  assert.ok(at(400, 200)[2] > 150 && at(400, 1000)[0] > 150, `${at(400, 200)} ${at(400, 1000)}`)
+})
+
+test('video: durata, miniatura e lettura a pezzi', async () => {
+  const c = await join_('ida')
+  const file = join(work, 'v.mp4')
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=s=640x360:d=2', '-pix_fmt', 'yuv420p', '-metadata', 'creation_time=2023-01-02T03:04:05Z', '-y', file])
+  const body = readFileSync(file)
+  const { id } = (await upload(c, body, { name: 'v.mp4', album: 'Camera', hash: sha(body) })).body
+  const [v] = (await state(c)).items
+  assert.deepEqual([v.video, v.width, v.height, v.duration, v.date], [true, 640, 360, 2000, Date.parse('2023-01-02T03:04:05Z')])
+  assert.equal((await get(c, `/api/media/${id}/thumb`)).status, 200)
+  const part = await get(c, `/api/media/${id}/file`, { range: 'bytes=10-19' })
+  assert.equal(part.status, 206)
+  assert.deepEqual(Buffer.from(await part.arrayBuffer()), body.subarray(10, 20))
+})
+
+test('tutto resta dopo un riavvio', async () => {
+  const login = async () => {
+    const r = await fetch(`${base}/api/login`, { method: 'POST', body: JSON.stringify({ username: 'ida', password: 'segreta' }) })
+    return { cookie: r.headers.get('set-cookie')!.split(';')[0] }
+  }
+  const before = await state(await login())
+  await stop()
+  await start()
+  const again = await state(await login(), before.revision)
+  assert.deepEqual([again.reset, again.items.length], [false, 0])
+  assert.ok(statSync(join(work, 'data/accounts.db')).size > 0)
+})

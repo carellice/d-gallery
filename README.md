@@ -2,7 +2,7 @@
 
 # D Gallery
 
-La galleria Android della famiglia D. Aprila per vedere gli ultimi scatti, sfogliare le cartelle e riprodurre i video del dispositivo.
+La galleria Android della famiglia D. Aprila per vedere gli ultimi scatti, sfogliare le cartelle e riprodurre i video del dispositivo. Se hai un NAS con CasaOS, salva lì le tue foto e libera spazio sul telefono.
 
 [Scarica l’APK](https://github.com/carellice/d-gallery/releases/latest) · Android 8 o successivo
 
@@ -15,6 +15,18 @@ La guida animata mostra la griglia, i gesti del visore e i preferiti usando illu
 <img src="docs/screenshots/guida.png" width="31%" alt="La griglia nella guida"> <img src="docs/screenshots/gesti.png" width="31%" alt="I gesti del visore"> <img src="docs/screenshots/ricordi.png" width="31%" alt="Album e preferiti">
 
 Sul telefono la barra fluttuante permette di passare tra Galleria, Album e Preferiti. Quando selezioni più elementi, al suo posto trovi le azioni disponibili.
+
+## Backup sul tuo NAS
+
+D Gallery ha una versione per [CasaOS](PWA/README.md), da installare sul tuo server di casa con un comando:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/carellice/d-gallery/main/PWA/casaos/installa.sh | sudo bash
+```
+
+Poi, nelle opzioni dell’app, tocca **Backup sul tuo NAS**. Le foto e i video della fotocamera, e delle cartelle che scegli, vanno sul server da soli quando c’è il Wi-Fi. **Libera spazio sul telefono** toglie dal telefono solo gli originali che il server conferma di avere in quel momento. Li ritrovi nella stessa griglia, con una nuvoletta, e da qualunque browser. **Scarica** li riporta sul telefono.
+
+Dopo aver liberato il telefono, gli originali stanno solo sul disco del server: tienine una seconda copia.
 
 ## Trova una foto
 
@@ -29,7 +41,7 @@ Quando la griglia contiene più giorni e supera lo schermo, trascina la maniglia
 
 Nella pagina Album tocca **Persone e animali** per attivare il riconoscimento, spento finché non lo scegli. D Gallery cerca i volti e gli animali nelle foto e raggruppa quelli che si somigliano. Chi compare in almeno due foto ha la sua cartella. Aprila e tocca la matita per darle un nome. Se la stessa persona finisce in due gruppi, dai a entrambi lo stesso nome: diventano uno solo.
 
-La ricerca avviene sul telefono, mentre l’app è aperta, e riprende da dove era rimasta. Dei video guarda il primo fotogramma. Gli animali si riconoscono dall’aspetto complessivo, quindi due animali molto simili possono finire insieme. Volti e nomi restano fuori dai backup di Android. Dalle opzioni puoi spegnere il riconoscimento o usare **Cancella volti e nomi**.
+La ricerca avviene sul telefono, mentre l’app è aperta, e riprende da dove era rimasta. Dei video guarda il primo fotogramma. Ciò che sta solo sul NAS non viene analizzato: restano i volti trovati quando la foto era sul telefono. Gli animali si riconoscono dall’aspetto complessivo, quindi due animali molto simili possono finire insieme. Volti e nomi restano fuori dai backup di Android. Dalle opzioni puoi spegnere il riconoscimento o usare **Cancella volti e nomi**.
 
 ## Modifica una copia
 
@@ -45,7 +57,7 @@ Il lettore locale in `app/src/main/assets/slides` deriva da [D Slideshow](https:
 
 Tocca una miniatura per aprirla. Alla chiusura, la foto o il video rientra nella miniatura corrente se è ancora visibile. Scorri di lato o scegli un fotogramma nella striscia di anteprime. Usa due dita o un doppio tocco per ingrandire una foto. Trascinala verso il basso per chiudere. Per un video premi Play e usa la barra per spostarti nel filmato.
 
-Tieni premuta una miniatura per selezionare più elementi. Puoi condividerli, aggiungerli ai preferiti o eliminarli. Da Android 11 finiscono nel **Cestino**, in cima alla pagina Album: ci restano 30 giorni, poi Android li elimina. Ogni miniatura mostra i giorni rimasti, e da lì puoi ripristinare, eliminare per sempre o svuotare tutto. Su Android 8–10 l’eliminazione è definitiva e richiede conferma.
+Tieni premuta una miniatura per selezionare più elementi. Puoi condividerli, aggiungerli ai preferiti o eliminarli. Da Android 11 finiscono nel **Cestino**, in cima alla pagina Album: ci restano 30 giorni, poi Android li elimina. Ogni miniatura mostra i giorni rimasti, e da lì puoi ripristinare, eliminare per sempre o svuotare tutto. Su Android 8–10 l’eliminazione dal telefono è definitiva e richiede conferma. Se il NAS è collegato, il cestino mostra anche quello del server, su ogni versione.
 
 ## Sul tablet
 
@@ -53,11 +65,11 @@ La barra laterale offre le tre sezioni e scorciatoie per le cartelle principali.
 
 <img src="docs/screenshots/tablet.png" width="60%" alt="Galleria su tablet">
 
-Le schermate mostrano illustrazioni di prova. L’app legge i contenuti autorizzati tramite MediaStore. Funziona offline e non carica i file su un server. Il controllo degli aggiornamenti da GitHub si avvia dalle opzioni.
+Le schermate mostrano illustrazioni di prova. L’app legge i contenuti autorizzati tramite MediaStore. Funziona offline e non carica i file su alcun server, tranne il tuo NAS se lo colleghi. Il controllo degli aggiornamenti da GitHub si avvia dalle opzioni.
 
 ## Compilazione
 
-Servono JDK 17 e Android SDK 36. Esegui `./gradlew :app:assembleDebug` e, con un emulatore di prova, `./gradlew :app:connectedDebugAndroidTest`. Su Windows usa `gradlew.bat`. Per firmare una release con la tua chiave configura localmente `keystore.properties`. In sua assenza la build usa la firma di debug.
+Servono JDK 17 e Android SDK 36. Esegui `./gradlew :app:assembleDebug` e, con un emulatore di prova, `./gradlew :app:connectedDebugAndroidTest`. `ServerTest` prova anche il giro completo con un server avviato sul computer: aggiungi `-Pandroid.testInstrumentationRunnerArguments.server=http://10.0.2.2:8098 -Pandroid.testInstrumentationRunnerArguments.invite=<codice>`. Su Windows usa `gradlew.bat`. Per firmare una release con la tua chiave configura localmente `keystore.properties`. In sua assenza la build usa la firma di debug.
 
 ## Licenza
 

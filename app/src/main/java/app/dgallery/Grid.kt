@@ -320,6 +320,8 @@ private fun Tile(m: Media, h: Hub, modifier: Modifier, open: () -> Unit) {
             Modifier.align(Alignment.TopStart).padding(6.dp).background(DF.Bg.copy(.78f), CircleShape))
         else if (h.isFavorite(m)) Icon(Icons.Rounded.Favorite, "Preferito", Modifier.padding(6.dp).size(22.dp)
             .background(DF.Bg.copy(.7f), CircleShape).padding(4.dp), DF.Primary)
+        if (m.remote) Icon(Icons.Rounded.CloudDone, "Solo sul NAS", Modifier.align(Alignment.BottomEnd).padding(6.dp).size(22.dp)
+            .background(DF.Bg.copy(.7f), CircleShape).padding(4.dp), DF.Text)
         androidx.compose.animation.AnimatedVisibility(selected, Modifier.align(Alignment.TopEnd),
             enter = scaleIn(spring(.42f, 380f)), exit = scaleOut()) {
             Icon(Icons.Rounded.Check, "Selezionato", Modifier.padding(6.dp).size(24.dp).background(gold, CircleShape).padding(4.dp), DF.OnPrimary)

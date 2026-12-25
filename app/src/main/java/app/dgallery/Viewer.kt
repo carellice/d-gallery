@@ -25,6 +25,7 @@ import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 
+import android.net.Uri
 import android.view.Gravity
 import android.widget.FrameLayout
 import android.widget.VideoView
@@ -35,6 +36,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.viewinterop.AndroidView
@@ -49,7 +51,7 @@ private fun Backdrop(m: Media, modifier: Modifier) {
     val context = LocalContext.current
     Box(modifier.fillMaxSize().background(DF.Bg)) {
         Crossfade(m, animationSpec = tween(520), label = "Fondo") { item ->
-            AsyncImage(remember(item.key) { ImageRequest.Builder(context).data(item.uri).size(10).build() }, null,
+            AsyncImage(remember(item.key) { ImageRequest.Builder(context).data(item.tile).size(10).build() }, null,
                 Modifier.fillMaxSize().blur(60.dp).graphicsLayer { alpha = .5f }, contentScale = ContentScale.Crop,
                 filterQuality = FilterQuality.High) // prima di Android 12 blur non agisce: sfuma l'ingrandimento
         }
@@ -140,7 +142,7 @@ fun Viewer(h: Hub, state: ViewerState) {
                 scaleY = scaleX
             }, contentAlignment = Alignment.Center) {
                 if (item.video && active && !editing && !pager.isScrollInProgress) {
-                    Movie(item, chrome) { chrome = !chrome }
+                    Movie(item, h.server.headers(item.uri), chrome) { chrome = !chrome }
                 } else {
                     Photo(item, active, { chrome = !chrome }, { drag = it }, close)
                 }
@@ -187,7 +189,8 @@ fun Viewer(h: Hub, state: ViewerState) {
                         return@Row
                     }
                     Action(Icons.Rounded.Share, "Condividi", Modifier.weight(1f)) { h.share(listOf(current)) }
-                    Action(Icons.Rounded.Edit, "Modifica", Modifier.weight(1f)) { editing = true }
+                    if (current.remote) Action(Icons.Rounded.Download, "Scarica", Modifier.weight(1f)) { h.download(listOf(current)) }
+                    else Action(Icons.Rounded.Edit, "Modifica", Modifier.weight(1f)) { editing = true }
                     val fav = h.isFavorite(current)
                     val scale by animateFloatAsState(if (fav) 1.2f else 1f, spring(.32f, 360f), label = "Cuore")
                     Action(if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "Preferiti", Modifier.weight(1f),
@@ -224,7 +227,11 @@ fun Viewer(h: Hub, state: ViewerState) {
                 java.text.SimpleDateFormat("d MMMM yyyy · HH:mm", java.util.Locale.ITALIAN).format(current.date))
             Detail(Icons.Rounded.AspectRatio, "Dimensioni", "${current.width} × ${current.height}  ·  " + MediaStoreRepo.bytes(current.size))
             Detail(Icons.Rounded.Code, "Formato", current.mime + if (current.video) " · " + MediaStoreRepo.duration(current.duration) else "")
+            if (h.server.config != null && current.expires == 0L) Detail(Icons.Rounded.CloudDone, "Dove",
+                if (current.remote) "Solo sul NAS" else if (current.server > 0) "Telefono e NAS" else "Solo sul telefono")
         }
+        if (h.server.config != null && current.expires == 0L && current.server == 0L)
+            GoldButton("Salva sul NAS", Modifier.padding(top = 14.dp).fillMaxWidth(), Icons.Rounded.CloudUpload) { details = false; h.upload(listOf(current)) }
     }
 }
 
@@ -236,8 +243,12 @@ internal fun Photo(m: Media, active: Boolean, toggle: () -> Unit, pull: (Float) 
     val scale by animateFloatAsState(zoom, if (touching) snap() else spring(.82f), label = "Zoom")
     val shift by animateOffsetAsState(pan, if (touching) snap() else spring(.82f), label = "Posizione")
     val context = LocalContext.current
-    val model = remember(m, zoom > 1f) {
-        ImageRequest.Builder(context).data(m.uri).placeholderMemoryCacheKey("tile-" + m.uri).apply { if (zoom > 1f) size(3200, 3200) }.build()
+    // Se il NAS non risponde si ripiega su ciò che è già nella cache: prima la versione per lo schermo, poi la miniatura.
+    var missing by remember(m.key) { mutableIntStateOf(0) }
+    val large = m.remote && zoom > 1f && m.screen != m.uri && missing == 0
+    val model = remember(m, zoom > 1f, missing) {
+        ImageRequest.Builder(context).data(if (large) Uri.parse("${m.screen}&large=1") else if (missing < 2) m.screen else m.tile)
+            .placeholderMemoryCacheKey("tile-" + m.uri).apply { if (zoom > 1f) size(3200, 3200) }.build()
     }
     Box(Modifier.fillMaxSize().semantics {
         stateDescription = if (zoom > 1f) "Ingrandita" else "Intera"
@@ -288,18 +299,20 @@ internal fun Photo(m: Media, active: Boolean, toggle: () -> Unit, pull: (Float) 
     }) {
         AsyncImage(model, m.name, Modifier.fillMaxSize().graphicsLayer {
             scaleX = scale; scaleY = scale; translationX = shift.x; translationY = shift.y
-        }, contentScale = ContentScale.Fit)
+        }, contentScale = ContentScale.Fit, onError = { if (m.remote && missing < 2) missing = if (large) 1 else 2 })
     }
 }
 
 @Composable
-private fun Movie(m: Media, chrome: Boolean, toggle: () -> Unit) {
+private fun Movie(m: Media, headers: Map<String, String>, chrome: Boolean, toggle: () -> Unit) {
     var player by remember { mutableStateOf<VideoView?>(null) }
     var playing by remember { mutableStateOf(false) }
     var position by remember { mutableFloatStateOf(0f) }
     var duration by remember { mutableFloatStateOf(m.duration.toFloat().coerceAtLeast(1f)) }
     var seeking by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
+    // Dal NAS l'inizio del video può farsi aspettare: intanto si vede la sua anteprima.
+    var ready by remember { mutableStateOf(!m.remote) }
     LifecycleResumeEffect(Unit) {
         onPauseOrDispose { player?.pause() }
     }
@@ -319,18 +332,22 @@ private fun Movie(m: Media, chrome: Boolean, toggle: () -> Unit) {
             view.setOnErrorListener { _, _, _ -> failed = true; true }
             view.setOnPreparedListener {
                 duration = it.duration.toFloat().coerceAtLeast(1f)
+                ready = true
                 view.seekTo(1)
             }
-            view.setVideoURI(m.uri)
+            view.setVideoURI(m.uri, headers)
             player = view
         }
     }, modifier = Modifier.fillMaxSize(), onRelease = { player?.stopPlayback(); player = null })
+    if (!ready) AsyncImage(m.screen, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
     Box(Modifier.fillMaxSize().clickable { toggle() }, contentAlignment = Alignment.Center) {
-        if (failed) Text("Impossibile riprodurre questo video", color = DF.Text, style = type.titleMedium)
+        if (failed) Text(if (m.remote && !ready) "Il NAS non manda questo video.\nControlla la connessione, o scaricalo." else "Impossibile riprodurre questo video",
+            color = DF.Text, style = type.titleMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         else if (chrome || !playing) {
             Box(Modifier.size(72.dp).press(.9f) { player?.let { if (it.isPlaying) it.pause() else it.start() } }
                 .clip(CircleShape).background(gold), contentAlignment = Alignment.Center) {
-                Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pausa" else "Riproduci",
+                if (!ready) CircularProgressIndicator(Modifier.size(34.dp).semantics { contentDescription = "Caricamento" }, DF.OnPrimary, 3.dp)
+                else Icon(if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow, if (playing) "Pausa" else "Riproduci",
                     Modifier.size(38.dp), DF.OnPrimary)
             }
             if (chrome) Row(Modifier.align(Alignment.BottomCenter).padding(bottom = 92.dp, start = 20.dp, end = 20.dp).widthIn(max = 620.dp)

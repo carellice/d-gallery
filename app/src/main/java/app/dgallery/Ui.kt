@@ -291,7 +291,7 @@ fun Sheet(close: () -> Unit, overlay: @Composable BoxScope.() -> Unit = {}, cont
 fun Picture(item: Media, modifier: Modifier, fit: Boolean = false) {
     val context = LocalContext.current
     val request = remember(item) {
-        coil3.request.ImageRequest.Builder(context).data(item.uri)
+        coil3.request.ImageRequest.Builder(context).data(item.tile)
             .memoryCacheKey("tile-" + item.uri).build()
     }
     AsyncImage(request, item.name, modifier, contentScale = if (fit) ContentScale.Fit else ContentScale.Crop,
@@ -322,7 +322,7 @@ fun Welcome(request: () -> Unit, settings: () -> Unit) {
             }
             Spacer(Modifier.height(30.dp))
             Headline("Le tue foto, qui", "foto", type.displayMedium, Modifier.reveal(1), TextAlign.Center)
-            Text("Scegli quali foto e video mostrare. I file restano sul dispositivo.",
+            Text("Scegli quali foto e video mostrare. I file restano sul dispositivo, e se vuoi anche sul tuo NAS.",
                 Modifier.reveal(2).padding(vertical = 22.dp), DF.Muted, textAlign = TextAlign.Center, style = type.bodyLarge)
             GoldButton("Scegli foto e video", Modifier.reveal(3).fillMaxWidth(), Icons.Rounded.PhotoLibrary, onClick = request)
             Spacer(Modifier.height(10.dp))
@@ -332,7 +332,7 @@ fun Welcome(request: () -> Unit, settings: () -> Unit) {
 }
 
 @Composable
-private fun OptionRow(icon: ImageVector, title: String, detail: String? = null, click: (() -> Unit)? = null) {
+internal fun OptionRow(icon: ImageVector, title: String, detail: String? = null, click: (() -> Unit)? = null) {
     Row((if (click != null) Modifier.press(.97f, onClick = click) else Modifier).fillMaxWidth().heightIn(min = 58.dp)
         .padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Icon(icon, null, Modifier.size(22.dp), DF.Primary)
@@ -345,10 +345,10 @@ private fun OptionRow(icon: ImageVector, title: String, detail: String? = null, 
 }
 
 @Composable
-private fun Divider() = Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(1.dp).background(DF.Line))
+internal fun Divider() = Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(1.dp).background(DF.Line))
 
 @Composable
-fun Options(h: Hub, settings: () -> Unit, request: () -> Unit) {
+fun Options(h: Hub, settings: () -> Unit, request: () -> Unit, allowBackup: () -> Unit) {
     Sheet({ h.infoOpen = false }, { ToastHost(h, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp)) }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Logo(46.dp)
@@ -359,6 +359,7 @@ fun Options(h: Hub, settings: () -> Unit, request: () -> Unit) {
         }
         Spacer(Modifier.height(18.dp))
         UpdateCard(h)
+        ServerCard(h, allowBackup)
         Column(Modifier.padding(top = 14.dp).fillMaxWidth().card().padding(18.dp)) {
             Text("Dimensione delle miniature", style = type.titleMedium)
             Row(Modifier.padding(vertical = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

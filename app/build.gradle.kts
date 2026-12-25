@@ -20,8 +20,8 @@ android {
         minSdk = 26
         targetSdk = 36
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        versionCode = 7
-        versionName = "3.1.0"
+        versionCode = 8
+        versionName = "4.0.0"
     }
 
     signingConfigs {
@@ -72,6 +72,10 @@ dependencies {
     // Miniature di foto e fotogrammi dei video, con cache in memoria e su disco.
     implementation("io.coil-kt.coil3:coil-compose:3.3.0")
     implementation("io.coil-kt.coil3:coil-video:3.3.0")
+    // Miniature e anteprime di ciò che sta solo sul NAS, con la stessa cache.
+    implementation("io.coil-kt.coil3:coil-network-okhttp:3.3.0")
+    // Backup sul NAS anche ad app chiusa.
+    implementation("androidx.work:work-runtime:2.10.5")
     // Volti e animali, riconosciuti sul telefono coi modelli in assets/models.
     // Non aggiornare senza controllare: la 1.32.0 contiene una telemetria che parte da sola all'avvio dell'app.
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.0")

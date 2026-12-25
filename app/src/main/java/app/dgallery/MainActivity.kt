@@ -40,12 +40,24 @@ import androidx.activity.result.contract.ActivityResultContracts.*
 import androidx.lifecycle.lifecycleScope
 import androidx.compose.ui.window.Dialog
 import coil3.*
+import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import coil3.video.VideoFrameDecoder
+import okhttp3.OkHttpClient
 
 class App : Application(), SingletonImageLoader.Factory {
     override fun newImageLoader(context: PlatformContext) = ImageLoader.Builder(context)
-        .components { add(VideoFrameDecoder.Factory()) }.crossfade(160).build()
+        .components {
+            add(VideoFrameDecoder.Factory())
+            // Il cookie della sessione va solo al server collegato, mai a chi un reindirizzamento indicasse.
+            val server = Server.get(this@App)
+            add(OkHttpNetworkFetcherFactory(callFactory = {
+                OkHttpClient.Builder().followRedirects(false).addInterceptor { chain ->
+                    val cookie = server.cookie(chain.request().url.toString())
+                    chain.proceed(if (cookie == null) chain.request() else chain.request().newBuilder().header("Cookie", cookie).build())
+                }.build()
+            }))
+        }.crossfade(160).build()
 }
 
 class MainActivity : ComponentActivity() {
@@ -59,17 +71,15 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun access() {
-        fun allowed(name: String) = checkSelfPermission(name) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        val selected = Build.VERSION.SDK_INT >= 34 && allowed(READ_MEDIA_VISUAL_USER_SELECTED)
-        val images = if (Build.VERSION.SDK_INT >= 33) allowed(READ_MEDIA_IMAGES) else allowed(READ_EXTERNAL_STORAGE)
-        val videos = if (Build.VERSION.SDK_INT >= 33) allowed(READ_MEDIA_VIDEO) else images
-        hub.photos = images || selected
-        hub.clips = videos || selected
-        hub.partial = !(images && videos)
+        val access = Access.of(this)
+        hub.photos = access.photos
+        hub.clips = access.clips
+        hub.partial = access.partial
         hub.reload()
     }
 
-    override fun onResume() { super.onResume(); access() }
+    override fun onResume() { super.onResume(); access(); hub.visible = true; hub.refresh() }
+    override fun onPause() { super.onPause(); hub.visible = false }
     override fun onDestroy() { hub.stop(); super.onDestroy() }
 }
 
@@ -78,7 +88,19 @@ private fun Gallery(h: Hub, refresh: () -> Unit) {
     val activity = androidx.activity.compose.LocalActivity.current as MainActivity
     val permission = rememberLauncherForActivityResult(RequestMultiplePermissions()) { refresh() }
     val legacy = rememberLauncherForActivityResult(RequestPermission()) {
-        if (it) h.delete(h.confirm) else { h.confirm = emptyList(); h.toast = "Scrittura non consentita" }
+        val run = h.writing
+        h.writing = null
+        if (it) run?.invoke() else h.toast = "Scrittura non consentita"
+    }
+    LaunchedEffect(h.writing) { if (h.writing != null) legacy.launch(WRITE_EXTERNAL_STORAGE) }
+    val backup = rememberLauncherForActivityResult(RequestMultiplePermissions()) {
+        if (Access.originals(activity)) h.backUp() else h.toast = "Senza il permesso il backup resta fermo"
+    }
+    val allowBackup = {
+        backup.launch(buildList {
+            if (Build.VERSION.SDK_INT >= 29) add(ACCESS_MEDIA_LOCATION)
+            if (Build.VERSION.SDK_INT >= 33) add(POST_NOTIFICATIONS)
+        }.toTypedArray())
     }
     val trash = rememberLauncherForActivityResult(StartIntentSenderForResult()) {
         h.afterDelete(it.resultCode == android.app.Activity.RESULT_OK)
@@ -117,7 +139,8 @@ private fun Gallery(h: Hub, refresh: () -> Unit) {
                         SlidePlayer(slides) { h.slides = null }
                     }
                 }
-                if (h.infoOpen) Options(h, settings, request)
+                if (h.infoOpen) Options(h, settings, request, allowBackup)
+                if (h.serverOpen) ServerSheet(h, allowBackup)
                 h.naming?.let { NameDialog(h, it) }
                 if (h.forgetting) Dialog({ h.forgetting = false }) {
                     Column(Modifier.widthIn(max = 420.dp).card().padding(22.dp)) {
@@ -130,18 +153,15 @@ private fun Gallery(h: Hub, refresh: () -> Unit) {
                         }
                     }
                 }
-                if (h.confirm.isNotEmpty()) Dialog({ h.confirm = emptyList() }) {
-                    Column(Modifier.widthIn(max = 420.dp).card().padding(22.dp)) {
-                        Icon(Icons.Rounded.DeleteForever, null, Modifier.size(34.dp), DF.Error)
-                        Text("Eliminare definitivamente?", Modifier.padding(top = 14.dp, bottom = 8.dp),
-                            DF.Text, style = type.headlineSmall)
-                        Text("Elementi selezionati: " + h.confirm.size + ". Questa operazione è irreversibile.",
-                            color = DF.Muted, style = type.bodyMedium)
-                        Row(Modifier.padding(top = 22.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            GoldButton("Annulla", Modifier.weight(1f), filled = false) { h.confirm = emptyList() }
-                            GoldButton("Elimina", Modifier.weight(1f), danger = true) {
-                                if (Build.VERSION.SDK_INT <= 28) legacy.launch(WRITE_EXTERNAL_STORAGE) else h.delete(h.confirm)
+                h.question?.let { q ->
+                    Dialog({ h.question = null }) {
+                        Column(Modifier.widthIn(max = 420.dp).card().padding(22.dp)) {
+                            Text(q.title, color = DF.Text, style = type.headlineSmall)
+                            Text(q.text, Modifier.padding(top = 8.dp, bottom = 12.dp), DF.Muted, style = type.bodyMedium)
+                            q.choices.forEach { choice ->
+                                GoldButton(choice.text, Modifier.padding(top = 10.dp).fillMaxWidth(), danger = choice.danger) { h.question = null; choice.run() }
                             }
+                            GoldButton("Annulla", Modifier.padding(top = 10.dp).fillMaxWidth(), filled = false) { h.question = null }
                         }
                     }
                 }
@@ -153,8 +173,4 @@ private fun Gallery(h: Hub, refresh: () -> Unit) {
             }
         }
     }
-}
-
-fun Hub.remove(items: List<Media>) {
-    if (Build.VERSION.SDK_INT >= 30) delete(items) else confirm = items
 }

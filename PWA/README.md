@@ -1,0 +1,105 @@
+# D Gallery sul tuo server (PWA per CasaOS)
+
+La galleria di D Gallery nel browser, con le foto e i video sul tuo server di casa (CasaOS, Docker).
+L'app Android salva il telefono sul server; poi puoi liberare lo spazio del telefono e continuare a
+vedere tutto, dall'app e da qualunque browser. Si installa come app dal browser.
+
+> **Una copia sola non è un backup.** Quando liberi il telefono, gli originali restano solo sul disco
+> del server: tienine una seconda copia su un altro disco.
+
+## Installazione
+
+Sul server CasaOS (via SSH o dal terminale di CasaOS), con un processore a 64 bit:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/carellice/d-gallery/main/PWA/casaos/installa.sh | sudo bash
+```
+
+L'installazione guidata chiede:
+
+- **cartella per account e miniature**, predefinita `/DATA/AppData/dgallery`;
+- **cartella di foto e video**, predefinita `/DATA/Media/DGallery`: scegli il disco più capiente;
+- **codice di invito**: serve per creare un account, dallo solo a chi vuoi far entrare;
+- **porta** (predefinita 8098) e fuso orario;
+- **aggiornamenti automatici** ogni notte.
+
+D Gallery compare tra le app della dashboard di CasaOS.
+
+### HTTPS con Tailscale
+
+Per installarla come app, e per vedere le foto fuori casa, serve HTTPS. Installa **Tailscale**
+dall'App Store di CasaOS (e attiva *HTTPS Certificates* nel pannello di Tailscale, sezione DNS) prima di
+lanciare lo script: l'installer collega D Gallery a un indirizzo
+`https://<server>.<rete>.ts.net[:porta]`, raggiungibile da tutti i tuoi dispositivi con Tailscale.
+Senza Tailscale D Gallery funziona in HTTP nella rete di casa: password e foto passano in chiaro.
+
+## Backup dal telefono Android
+
+Serve D Gallery 4.0.0 o successiva ([scarica l'APK](https://github.com/carellice/d-gallery/releases/latest)).
+Apri le opzioni e tocca **Backup sul tuo NAS**: indirizzo del server, nome utente e password (o crea
+l'account col codice di invito), poi scegli le cartelle. La fotocamera c'è sempre.
+
+- Il backup parte ogni ora e quando apri l'app, solo in Wi-Fi. Dalle opzioni puoi permettere i dati mobili.
+- I file arrivano **identici**, luogo e data compresi. Un file vale come salvato solo quando il server lo
+  ha riletto dal suo disco e la sua impronta SHA-256 è quella del file sul telefono.
+- Un invio interrotto riprende da dove era arrivato.
+- **Libera spazio sul telefono** toglie dal telefono solo i file che il server conferma, in quel momento,
+  di avere sul disco. Android chiede conferma. Restano nella stessa griglia, con una nuvoletta.
+- **Elimina** su una foto che sta in tutti e due chiede: solo dal telefono, o dal telefono e dal NAS.
+- **Scarica** riporta sul telefono l'originale di ciò che sta solo sul NAS.
+- Quello che elimini dal NAS non viene rimandato dal backup. Per salvarlo di nuovo: Dettagli → *Salva sul NAS*.
+
+## Foto e video sul server
+
+Gli originali stanno in `<cartella>/<nome utente>/<album>/<file>`, con i loro nomi: si leggono anche senza
+D Gallery. Puoi copiarci file a mano (dalla condivisione di rete di CasaOS): ogni cartella diventa un album.
+Il server rilegge la cartella all'avvio e ogni ora; per farlo subito, Opzioni → *Rileggi la cartella*.
+
+- Foto: jpg, png, gif, webp, avif, heic, bmp, tiff, dng. Video: mp4, m4v, mov, 3gp, mkv, webm, avi, mpg, mts, wmv.
+- Dal browser puoi caricare file con il pulsante **Carica** o trascinandoli nella pagina.
+- Il **cestino** tiene foto e video per 30 giorni.
+- I video si vedono come sono, senza conversione: se il browser non conosce il formato, si scaricano.
+- Se il disco delle foto non è collegato, la libreria resta com'è e il server rifiuta gli invii.
+
+## Account
+
+Ogni persona ha il suo account, la sua libreria e la sua cartella. Dalle opzioni si cambia la password, si
+esce o si elimina l'account: i file restano sul server, in una cartella rinominata.
+
+## Aggiornamenti
+
+Con gli aggiornamenti automatici, ogni notte verso le 4 il server controlla se su GitHub c'è una versione
+nuova, salva una copia dei database e la installa; se non parte, torna a quella di prima. A mano:
+
+```bash
+sudo dgallery-aggiorna             # aggiorna se c'è una versione nuova
+sudo dgallery-aggiorna --controlla # dice solo se c'è
+```
+
+La copia riguarda account e libreria, **non** foto e video.
+
+## Differenze dall'app Android
+
+- L'editor (ritaglio, rotazione, taglio dei video) e **Persone e animali** ci sono solo nell'app Android.
+- Il backup automatico lo fa solo l'app Android: un browser non può leggere le foto del telefono da solo.
+- Senza rete la PWA mostra la libreria e le immagini già viste.
+
+## Sviluppo
+
+- `shared/`: modello, date e testi (TypeScript, usato da server e web).
+- `server/`: Node 24 che esegue TypeScript direttamente, `node:http` + `node:sqlite`; `sharp` e
+  `heic-decode` per le immagini, `ffmpeg` per i video. Un database per account in `data/users/<id>/dgallery.db`.
+- `web/`: React 18 + Vite + framer-motion; la build finisce in `server/public`.
+
+```bash
+cd PWA/web && npm ci && npm run build
+cd ../server && npm ci
+DATA_DIR=./data MEDIA_DIR=./media INVITE_CODE=prova PORT=8098 node src/main.ts
+```
+
+Controlli: `npx tsc -p .` e `npm test` in `server/` (serve `ffmpeg`), `npm run build` in `web/`.
+
+**Rilasciare una versione**: aumenta `version` in `server/package.json` e fai push su `main`: i server si
+aggiornano la notte successiva. Un push senza cambio di versione non viene installato.
+
+L'inventario della conversione è in [PORTING.md](PORTING.md).

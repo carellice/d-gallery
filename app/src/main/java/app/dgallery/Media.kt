@@ -10,7 +10,7 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
 
-/** Una foto o un video della libreria del telefono. */
+/** Una foto o un video, del telefono o del server. */
 data class Media(
     val key: String,
     val uri: Uri,
@@ -26,9 +26,36 @@ data class Media(
     val mime: String,
     /** Solo per ciò che sta nel cestino: quando Android lo elimina, in millisecondi. */
     val expires: Long = 0,
-)
+    /** Ultima modifica del file sul telefono: insieme a [size] dice se è ancora quello già salvato sul NAS. */
+    val modified: Long = 0,
+    /** Il suo id sul server, 0 se lì non c'è. Vale solo dopo aver confrontato il contenuto, non il nome. */
+    val server: Long = 0,
+    /** Sta solo sul NAS: [uri] è l'indirizzo dell'originale sul server. */
+    val remote: Boolean = false,
+) {
+    /** Per le griglie e per lo schermo intero: dal NAS arrivano versioni leggere, non l'originale. */
+    val tile: Uri get() = version("thumb")
+    val screen: Uri get() = if (mime == "image/gif") uri else version("preview")
+    private fun version(kind: String) = if (remote) Uri.parse(uri.toString().replace("/file?", "/$kind?")) else uri
+}
 
 data class Album(val id: String, val name: String, val items: List<Media>)
+
+/** Cosa Android lascia leggere. [partial]: solo le foto scelte, o solo un tipo. */
+data class Access(val photos: Boolean, val clips: Boolean, val partial: Boolean) {
+    companion object {
+        fun of(context: Context): Access {
+            fun allowed(name: String) = context.checkSelfPermission(name) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            val selected = Build.VERSION.SDK_INT >= 34 && allowed(android.Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)
+            val images = if (Build.VERSION.SDK_INT >= 33) allowed(android.Manifest.permission.READ_MEDIA_IMAGES) else allowed(android.Manifest.permission.READ_EXTERNAL_STORAGE)
+            val videos = if (Build.VERSION.SDK_INT >= 33) allowed(android.Manifest.permission.READ_MEDIA_VIDEO) else images
+            return Access(images || selected, videos || selected, !(images && videos))
+        }
+        /** Senza questo permesso Android consegna le foto senza il luogo: una copia diversa dall'originale. */
+        fun originals(context: Context) = Build.VERSION.SDK_INT < 29 ||
+            context.checkSelfPermission(android.Manifest.permission.ACCESS_MEDIA_LOCATION) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+}
 
 object MediaStoreRepo {
 
@@ -103,6 +130,7 @@ object MediaStoreRepo {
                     duration = if (dur >= 0) c.getLong(dur) else 0,
                     mime = c.getString(mime) ?: if (video) "video/*" else "image/*",
                     expires = if (trashed) c.getLong(cols.lastIndex) * 1000 else 0,
+                    modified = c.getLong(modified),
                 )
             }
         }
@@ -141,6 +169,7 @@ object MediaStoreRepo {
     }
 
     fun bytes(n: Long): String = when {
+        n >= 1L shl 40 -> "%.1f TB".format(n / (1L shl 40).toDouble())
         n >= 1L shl 30 -> "%.1f GB".format(n / (1L shl 30).toDouble())
         n >= 1L shl 20 -> "%.1f MB".format(n / (1L shl 20).toDouble())
         else -> "${n / 1024} KB"

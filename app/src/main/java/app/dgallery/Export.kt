@@ -93,6 +93,31 @@ private suspend fun video(ctx: Context, m: Media, edit: Edit, output: File) = wi
     }
 }
 
+/** Un originale del NAS torna sul telefono, nella cartella col nome del suo album e con la sua data. */
+internal suspend fun saveCopy(ctx: Context, m: Media, write: suspend (java.io.OutputStream) -> Unit) = withContext(Dispatchers.IO) {
+    val resolver = ctx.contentResolver
+    val base = if (m.video) MediaStore.Video.Media.EXTERNAL_CONTENT_URI else MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+    val uri = checkNotNull(resolver.insert(base, ContentValues().apply {
+        put("_display_name", m.name)
+        put("mime_type", m.mime)
+        put("datetaken", m.date)
+        if (Build.VERSION.SDK_INT >= 29) {
+            put("relative_path", (if (m.bucket.equals("Camera", true)) "DCIM/" else if (m.video) "Movies/" else "Pictures/") + m.bucket)
+            put("is_pending", 1)
+        }
+    }))
+    try {
+        resolver.openOutputStream(uri)!!.use { write(it) }
+        if (Build.VERSION.SDK_INT >= 29) check(resolver.update(uri, ContentValues().apply { put("is_pending", 0) }, null, null) > 0)
+        // L'impronta si calcola adesso: così la galleria sa subito che è la stessa foto del NAS.
+        val copy = MediaStoreRepo.load(ctx, true, true).find { it.uri == uri } ?: return@withContext
+        Server.get(ctx).store.link(copy.key, Link(copy.size, copy.modified, Backup.hash(ctx, copy), ""))
+    } catch (e: Exception) {
+        resolver.delete(uri, null, null)
+        throw e
+    }
+}
+
 @androidx.annotation.OptIn(UnstableApi::class)
 internal suspend fun exportCopy(ctx: Context, m: Media, edit: Edit) = withContext(Dispatchers.IO) {
     val ext = when {

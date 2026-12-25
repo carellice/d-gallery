@@ -117,7 +117,7 @@ private fun Header(h: Hub) {
         folder != null -> count(folder.items.size, "elemento", "elementi")
         h.route.tab == 1 -> count(h.albums.size, "cartella", "cartelle")
         h.route.tab == 2 -> remember(h.all, h.favorites) { count(h.all.count(h::isFavorite), "elemento", "elementi") }
-        else -> count(h.all.size, "elemento", "elementi")
+        else -> count(h.all.size, "elemento", "elementi") + Backup.progress?.let { " · backup $it" }.orEmpty()
     }
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp).heightIn(min = 84.dp),
         verticalAlignment = Alignment.CenterVertically) {
@@ -157,7 +157,7 @@ private fun Header(h: Hub) {
                     Text(detail, Modifier.padding(top = 2.dp), DF.Muted, style = type.bodyMedium, maxLines = 1)
                 }
                 if (group != null) Tool(Icons.Rounded.Edit, "Cambia nome", DF.Primary) { h.naming = group.subject }
-                if (bin && h.trash.isNotEmpty() && android.os.Build.VERSION.SDK_INT >= 30) {
+                if (bin && h.trash.isNotEmpty()) {
                     Tool(Icons.Rounded.DeleteForever, "Svuota cestino", DF.Error) { h.erase(h.trash) }
                 }
                 if (h.route != Route(1) && !bin && h.all.isNotEmpty()) {
@@ -269,6 +269,7 @@ private fun Actions(h: Hub) {
             h.toggleFavorite(h.selected())
             h.selection = emptySet()
         }
+        if (h.selected().any { it.remote }) Action(Icons.Rounded.Download, "Scarica", Modifier.weight(1f)) { h.download(h.selected()) }
         Action(Icons.Rounded.DeleteOutline, "Elimina", Modifier.weight(1f), DF.Error) { h.remove(h.selected()) }
     }
 }
@@ -276,7 +277,6 @@ private fun Actions(h: Hub) {
 /** Nel cestino si può solo riprendere o eliminare per sempre. Android chiede conferma per entrambe. */
 @Composable
 internal fun RowScope.TrashActions(h: Hub, items: () -> List<Media>) {
-    if (android.os.Build.VERSION.SDK_INT < 30) return
     Action(Icons.Rounded.RestoreFromTrash, "Ripristina", Modifier.weight(1f), DF.Primary) { h.restore(items()) }
     Action(Icons.Rounded.DeleteForever, "Elimina per sempre", Modifier.weight(1f), DF.Error) { h.erase(items()) }
 }

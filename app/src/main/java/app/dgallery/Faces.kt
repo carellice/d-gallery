@@ -315,6 +315,21 @@ class FaceStore(context: Context, path: String? = File(context.noBackupFilesDir,
         } finally { db.endTransaction() }
     }
 
+    /** Le foto cambiano chiave quando dal telefono restano solo sul NAS. */
+    fun rekey(pairs: List<Pair<String, String>>) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            pairs.forEach { (old, new) ->
+                // Se quella chiave era già stata vista, i suoi volti ci sono: niente doppioni.
+                if (db.rawQuery("SELECT 1 FROM scanned WHERE media = ?", arrayOf(new)).use { it.moveToFirst() }) return@forEach
+                db.execSQL("UPDATE face SET media = ? WHERE media = ?", arrayOf(new, old))
+                db.execSQL("UPDATE scanned SET media = ? WHERE media = ?", arrayOf(new, old))
+            }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+    }
+
     fun clear() {
         val db = writableDatabase
         db.beginTransaction()

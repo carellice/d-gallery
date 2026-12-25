@@ -1,0 +1,373 @@
+import { useSyncExternalStore } from 'react'
+import { api, ApiError } from './api.ts'
+import { monthLabel, dayKey, dayLabel, type Item, type State } from '../../../shared/media.ts'
+
+// The Hub of the Android app (Hub.kt): the library, what is open on screen, the actions.
+// The library comes from the server (GET /api/state, then only the changes) and a copy stays in the
+// browser, so the app opens at once.
+
+export type Route = { tab: number; folder: string | null }
+export const TRASH = 'cestino'
+export const NO_ALBUM = 'Senza album'
+export type Album = { name: string; items: Item[] }
+
+type Store = {
+  /** undefined while checking, null when nobody is logged in. */
+  session: { username: string } | null | undefined
+  invite: boolean
+  version: string
+  /** Newest first, without what is in the trash. */
+  all: Item[]
+  trash: Item[]
+  albums: Album[]
+  loaded: boolean
+  offline: boolean
+  scanning: boolean
+  folder: string
+  free: number
+  route: Route
+  filter: number
+  query: string
+  searching: boolean
+  columns: number
+  selection: ReadonlySet<number>
+  viewer: { items: Item[]; index: number } | null
+  /** The viewer is going back into its tile. */
+  closing: boolean
+  slides: { name: string; items: Item[] } | null
+  options: boolean
+  confirm: { title: string; text: string; button: string; run: () => void } | null
+  intro: boolean
+  /** Files being sent: how many are done, how many in all, and the part of the bytes sent. */
+  uploading: { done: number; total: number; part: number } | null
+  toast: string | null
+  /** Version of a new web app waiting in the service worker. */
+  update: string | null
+}
+
+const KEY = 'dgallery.'
+export function read(key: string): string | null {
+  try { return localStorage.getItem(KEY + key) } catch { return null }
+}
+export function write(key: string, value: string) {
+  try { localStorage.setItem(KEY + key, value) } catch { /* private mode */ }
+}
+
+let store: Store = {
+  session: undefined, invite: false, version: '', all: [], trash: [], albums: [], loaded: false, offline: false, scanning: false,
+  folder: '', free: 0, route: { tab: 0, folder: null }, filter: 0, query: '', searching: false,
+  columns: Math.min(6, Math.max(2, Number(read('columns') ?? 3) || 3)), selection: new Set(), viewer: null, closing: false, slides: null,
+  options: false, confirm: null, intro: read('introSeen') == null, uploading: null, toast: null, update: null,
+}
+const listeners = new Set<() => void>()
+
+export function set(patch: Partial<Store>) {
+  store = { ...store, ...patch }
+  listeners.forEach((l) => l())
+}
+
+export const getStore = () => store
+export function useStore<T>(selector: (s: Store) => T): T {
+  return useSyncExternalStore((l) => { listeners.add(l); return () => listeners.delete(l) }, () => selector(store))
+}
+export const toast = (text: string) => set({ toast: text })
+
+// --- library -------------------------------------------------------------------------------------
+
+let items = new Map<number, Item>()
+let revision = ''
+
+export const albumOf = (i: Item) => i.album || NO_ALBUM
+
+/** Camera first, then the fullest (MediaStoreRepo.albums). */
+export function albumsOf(all: Item[]): Album[] {
+  const groups = new Map<string, Item[]>()
+  for (const i of all) {
+    const name = albumOf(i)
+    const group = groups.get(name)
+    if (group) group.push(i)
+    else groups.set(name, [i])
+  }
+  const camera = (a: Album) => (a.name.toLowerCase() === 'camera' ? 1 : 0)
+  return [...groups].map(([name, items]) => ({ name, items })).sort((a, b) => camera(b) - camera(a) || b.items.length - a.items.length)
+}
+
+function rebuild(extra: Partial<Store> = {}) {
+  const sorted = [...items.values()].sort((a, b) => b.date - a.date || b.id - a.id)
+  const all = sorted.filter((i) => !i.trashedAt)
+  const trash = sorted.filter((i) => i.trashedAt).sort((a, b) => b.trashedAt - a.trashedAt)
+  const { viewer, selection } = store
+  // The open viewer keeps its list: what left the library leaves it too, the rest is the fresh copy.
+  const wasTrash = viewer?.items[0]?.trashedAt
+  const left = viewer?.items.map((i) => items.get(i.id)).filter((i): i is Item => i != null && Boolean(i.trashedAt) === Boolean(wasTrash))
+  const same = left?.findIndex((i) => i.id === viewer!.items[viewer!.index].id) ?? -1
+  set({
+    all, trash, albums: albumsOf(all), loaded: true,
+    viewer: viewer && left?.length ? { items: left, index: same >= 0 ? same : Math.min(viewer.index, left.length - 1) } : null,
+    selection: selection.size ? new Set([...selection].filter((id) => items.has(id))) : selection,
+    ...extra,
+  })
+}
+
+const CACHE = 'library' // not "dgallery-": the service worker clears those at every update
+const cachePath = () => `/library/${encodeURIComponent(store.session?.username.toLowerCase() ?? '')}`
+
+/** The copy of the last time. Only over HTTPS: without it the browser has no Cache, and the server answers anyway. */
+export async function loadCache() {
+  try {
+    const saved = await (await caches.open(CACHE)).match(cachePath())
+    if (!saved || store.loaded) return
+    const state = await saved.json() as { revision: string; items: Item[] }
+    if (store.loaded) return
+    revision = state.revision
+    items = new Map(state.items.map((i) => [i.id, i]))
+    rebuild()
+  } catch { /* no copy */ }
+}
+
+async function saveCache() {
+  try {
+    await (await caches.open(CACHE)).put(cachePath(), new Response(JSON.stringify({ revision, items: [...items.values()] })))
+  } catch { /* no Cache or no space */ }
+}
+
+let refreshing: Promise<void> | null = null
+let again = false
+
+/** Asks the server what changed. A call while another is running makes it run once more. */
+export function refresh(): Promise<void> {
+  if (refreshing) {
+    again = true
+    return refreshing
+  }
+  refreshing = (async () => {
+    do {
+      again = false
+      try {
+        const state = await api<State>(`/api/state${revision ? `?since=${revision}` : ''}`)
+        const base = { offline: false, scanning: state.scanning, folder: state.folder, free: state.free }
+        const changed = state.reset || state.items.length > 0 || state.gone.length > 0
+        if (state.reset) items = new Map()
+        for (const i of state.items) items.set(i.id, i)
+        for (const id of state.gone) items.delete(id)
+        revision = state.revision
+        if (changed || !store.loaded) {
+          rebuild(base)
+          void saveCache()
+        } else set(base)
+      } catch (e) {
+        if (e instanceof ApiError && e.status !== 401) set({ offline: true })
+      }
+    } while (again)
+  })().finally(() => { refreshing = null })
+  return refreshing
+}
+
+/** Logged in, or out: nothing of the previous account stays in memory. */
+export function setSession(username: string | null) {
+  items = new Map()
+  revision = ''
+  if (username) write('user', username)
+  set({ session: username ? { username } : null, all: [], trash: [], albums: [], loaded: false, viewer: null, closing: false, slides: null, options: false, selection: new Set(), route: { tab: 0, folder: null }, searching: false, query: '', filter: 0 })
+}
+
+/** The browser keeps no copy of the library after the user logs out. */
+export async function forgetCache() {
+  try { await caches.delete(CACHE) } catch { /* plain HTTP */ }
+}
+
+// --- navigation ------------------------------------------------------------------------------------
+
+export function navigate(route: Route) {
+  set({ route, selection: new Set(), query: '', searching: false, filter: 0 })
+}
+
+export const canGoBack = (s: Store) =>
+  s.confirm != null || s.options || s.slides != null || (s.viewer != null && !s.closing) || s.selection.size > 0 || s.searching || s.route.folder != null || s.route.tab !== 0
+
+export function back() {
+  const s = store
+  if (s.confirm) set({ confirm: null })
+  else if (s.options) set({ options: false })
+  else if (s.slides) {
+    // The player closes its own panels first (galleryBack in slides/js/ui.js).
+    const player = document.querySelector<HTMLIFrameElement>('iframe.slides')?.contentWindow as { galleryBack?: () => void } | null | undefined
+    if (player?.galleryBack) player.galleryBack()
+    else set({ slides: null })
+  }
+  else if (s.viewer) set({ closing: true })
+  else if (s.selection.size) set({ selection: new Set() })
+  else if (s.searching) set({ searching: false, query: '' })
+  else if (s.route.folder != null) navigate({ tab: 1, folder: null })
+  else navigate({ tab: 0, folder: null })
+}
+
+/**
+ * The back gesture of the browser does what BackHandler does on Android. One extra entry in the history
+ * exists as long as there is something to go back from; it leaves when the user closes it from the screen.
+ */
+export function watchHistory() {
+  let armed = false
+  let leaving = false
+  const sync = () => {
+    const can = canGoBack(store)
+    if (can && !armed) {
+      history.pushState({ dgallery: 1 }, '')
+      armed = true
+    } else if (!can && armed && !leaving) {
+      leaving = true
+      history.back()
+    }
+  }
+  const onPop = () => {
+    armed = false
+    if (leaving) leaving = false
+    else if (canGoBack(store)) back()
+    sync()
+  }
+  listeners.add(sync)
+  addEventListener('popstate', onPop)
+  return () => {
+    listeners.delete(sync)
+    removeEventListener('popstate', onPop)
+  }
+}
+
+// --- actions ---------------------------------------------------------------------------------------
+
+export function setColumns(columns: number) {
+  write('columns', String(columns))
+  set({ columns })
+}
+
+export function finishIntro() {
+  write('introSeen', '1')
+  set({ intro: false })
+}
+
+export function toggleSelect(id: number) {
+  const selection = new Set(store.selection)
+  if (!selection.delete(id)) selection.add(id)
+  set({ selection })
+}
+
+export const selected = () => [...store.all, ...store.trash].filter((i) => store.selection.has(i.id))
+
+/** Shows the result at once, then the server confirms it or the library goes back to what the server has. */
+async function change(path: string, list: Item[], patch: (i: Item) => Item | null, done: string, body: object = {}) {
+  if (!list.length) return
+  for (const i of list) {
+    const next = patch(items.get(i.id) ?? i)
+    if (next) items.set(i.id, next)
+    else items.delete(i.id)
+  }
+  rebuild()
+  try {
+    await api(path, { method: 'POST', json: { ids: list.map((i) => i.id), ...body } })
+    toast(done)
+  } catch (e) {
+    revision = ''
+    toast((e as Error).message)
+  }
+  void refresh()
+}
+
+export function favorite(list: Item[]) {
+  const on = !list.every((i) => i.favorite)
+  void change('/api/favorite', list, (i) => ({ ...i, favorite: on }), on ? 'Aggiunto ai preferiti' : 'Tolto dai preferiti', { on })
+}
+
+export function trash(list: Item[]) {
+  set({ selection: new Set() })
+  void change('/api/trash', list, (i) => ({ ...i, trashedAt: Date.now() }), 'Spostato nel cestino')
+}
+
+export function restore(list: Item[]) {
+  set({ selection: new Set() })
+  void change('/api/restore', list, (i) => ({ ...i, trashedAt: 0 }), 'Ripristinato')
+}
+
+export function erase(list: Item[]) {
+  set({ confirm: {
+    title: 'Eliminare definitivamente?', button: 'Elimina',
+    text: `Elementi selezionati: ${list.length}. I file spariscono dal server: questa operazione è irreversibile.`,
+    run: () => {
+      set({ selection: new Set() })
+      void change('/api/erase', list, () => null, 'Eliminato definitivamente')
+    },
+  } })
+}
+
+// --- timeline (Grid.kt timeline) ---------------------------------------------------------------------
+
+export type Section = { label: string; start: number; count: number }
+export type Page = { list: Item[]; sections: Section[] }
+
+export function timeline(source: Item[], favorites: boolean, query: string, kind: number): Page {
+  const q = query.trim().toLowerCase()
+  const has = (s: string) => s.toLowerCase().includes(q)
+  const list: Item[] = []
+  const sections: Section[] = []
+  let day = NaN
+  let label = ''
+  let month = ''
+  let start = 0
+  const close = () => { if (start < list.length) sections.push({ label, start, count: list.length - start }) }
+  for (const i of source) {
+    if ((favorites && !i.favorite) || (kind === 1 && i.video) || (kind === 2 && !i.video)) continue
+    const key = dayKey(i.date)
+    if (key !== day) {
+      close()
+      start = list.length
+      day = key
+      label = dayLabel(i.date)
+      if (q) month = monthLabel(i.date)
+    }
+    if (!q || has(i.name) || has(albumOf(i)) || has(month) || has(label)) list.push(i)
+  }
+  close()
+  return { list, sections }
+}
+
+// --- addresses ---------------------------------------------------------------------------------------
+
+const v = (i: Item) => i.hash.slice(0, 12)
+export const thumbUrl = (i: Item) => `/api/media/${i.id}/thumb?v=${v(i)}`
+export const fileUrl = (i: Item) => `/api/media/${i.id}/file?v=${v(i)}`
+/** Screen sized. An animated GIF only moves in the original. */
+export const previewUrl = (i: Item, large = false) => (i.mime === 'image/gif' ? fileUrl(i) : `/api/media/${i.id}/preview?v=${v(i)}${large ? '&large=1' : ''}`)
+
+export function download(list: Item[]) {
+  list.forEach((i, n) => setTimeout(() => {
+    const a = document.createElement('a')
+    a.href = `/api/media/${i.id}/file?download&v=${v(i)}`
+    a.download = i.name
+    a.click()
+  }, n * 400)) // one at a time, or the browser keeps only the last
+}
+
+let ready: { key: string; files: File[] } | null = null
+
+/** The system share sheet with the original files; where it doesn't exist, a download. */
+export async function share(list: Item[]) {
+  if (!navigator.canShare?.({ files: [new File([''], 'a.jpg', { type: 'image/jpeg' })] })) return download(list)
+  const key = list.map((i) => i.id).join()
+  try {
+    if (ready?.key !== key) {
+      toast('Preparo i file…')
+      const files = []
+      for (const i of list) {
+        const r = await fetch(fileUrl(i))
+        if (!r.ok) throw new Error()
+        files.push(new File([await r.blob()], i.name, { type: i.mime }))
+      }
+      ready = { key, files }
+    }
+    await navigator.share({ files: ready.files })
+    ready = null
+  } catch (e) {
+    // The browser opens the sheet only right after a tap: large files take longer than that to arrive.
+    if ((e as Error).name === 'NotAllowedError') toast('File pronti: tocca di nuovo Condividi')
+    else if ((e as Error).name !== 'AbortError') toast('Condivisione non riuscita')
+  }
+}

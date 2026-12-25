@@ -1,8 +1,6 @@
 package app.dgallery
 
-import android.app.PendingIntent
 import android.app.RecoverableSecurityException
-import androidx.annotation.RequiresApi
 import androidx.compose.ui.layout.LayoutCoordinates
 import android.content.ClipData
 import android.content.Context
@@ -29,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -37,6 +36,14 @@ const val TRASH = "cestino"
 /** Una persona o un animale con le sue foto ancora in galleria. */
 data class Group(val subject: Subject, val album: Album)
 data class ViewerState(val items: List<Media>, val start: Int)
+/** Una domanda al centro dello schermo, con le sue risposte. "Annulla" c'è sempre. */
+data class Question(val title: String, val text: String, val choices: List<Choice>)
+data class Choice(val text: String, val danger: Boolean = false, val run: () -> Unit)
+
+/** Cosa si chiede ad Android per i file del telefono. */
+private enum class Act { TRASH, RESTORE, DELETE }
+/** [items] ancora da fare; [then] parte solo quando Android ha fatto tutto. */
+private class Work(val act: Act, val items: List<Media>, val message: String, val then: suspend () -> Unit)
 
 class Hub(private val context: Context, private val scope: CoroutineScope) {
     private val prefs = context.getSharedPreferences("dgallery", Context.MODE_PRIVATE)
@@ -57,7 +64,7 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
     var all by mutableStateOf<List<Media>>(emptyList())
     var albums by mutableStateOf<List<Album>>(emptyList())
     var trash by mutableStateOf<List<Media>>(emptyList())
-    val hasTrash = Build.VERSION.SDK_INT >= 30
+    val hasTrash get() = Build.VERSION.SDK_INT >= 30 || server.config != null
     var loaded by mutableStateOf(false)
     var failed by mutableStateOf(false)
     var photos by mutableStateOf(false)
@@ -71,10 +78,23 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
     var infoOpen by mutableStateOf(false)
     var toast by mutableStateOf<String?>(null)
     var update by mutableStateOf<UpdateState>(UpdateState.Idle)
-    var confirm by mutableStateOf<List<Media>>(emptyList())
+    var question by mutableStateOf<Question?>(null)
     var pendingRequest by mutableStateOf<IntentSender?>(null)
-    private var retry = emptyList<Media>()
-    private var done = ""
+    /** Fino ad Android 9 per eliminare serve il permesso di scrittura: cosa fare appena c'è. */
+    var writing by mutableStateOf<(() -> Unit)?>(null)
+    private var work: Work? = null
+
+    val server = Server.get(context)
+    var serverOpen by mutableStateOf(false)
+    /** L'app è davanti: si chiedono le novità al server. */
+    var visible = false
+    /** Foto e video del telefono, anche quelli che la galleria mostra dal server. */
+    @Volatile private var phone = emptyList<Media>()
+    /** Quanti file delle cartelle scelte aspettano il backup. */
+    var unsaved by mutableIntStateOf(0)
+        private set
+    /** Ciò che si può togliere dal telefono perché è già sul NAS. */
+    val freeable get() = all.filter { !it.remote && it.server > 0 }
 
     /** Il contenuto di una cartella: album, persona, animale o cestino. */
     fun folder(id: String?): Album? = when {
@@ -150,7 +170,8 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
             try {
                 arrange()
                 val seen = withContext(Dispatchers.IO) { faces.scanned() }.toMutableSet()
-                if (all.all { it.key in seen }) return@launch
+                // Quello che sta solo sul NAS non si scarica per cercare volti: valgono quelli trovati quando era qui.
+                if (phone.all { it.key in seen }) return@launch
                 val detector = withContext(Dispatchers.Default) { Detector(context) }
                 try {
                     val people = withContext(Dispatchers.IO) { faces.groups(animal = false) }
@@ -158,8 +179,8 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
                     var count = 0
                     while (true) {
                         // Si rilegge ogni volta: nel frattempo possono arrivare foto nuove.
-                        val next = all.firstOrNull { it.key !in seen } ?: break
-                        progress = all.count { it.key in seen } to all.size
+                        val next = phone.firstOrNull { it.key !in seen } ?: break
+                        progress = phone.count { it.key in seen } to phone.size
                         withContext(Dispatchers.Default) {
                             // Una foto illeggibile non si segna nell'archivio: si riprova al prossimo avvio.
                             val photo = picture(next)
@@ -209,6 +230,20 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
     fun start() {
         context.contentResolver.registerContentObserver(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, true, observer)
         context.contentResolver.registerContentObserver(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, true, observer)
+        scope.launch { server.store.version.drop(1).collect { reload(true) } }
+        scope.launch {
+            while (true) {
+                delay(30_000)
+                if (visible && Backup.progress == null) runCatching { server.sync() }
+            }
+        }
+    }
+
+    /** All'apertura: le novità dal server, poi il backup di quelle del telefono. */
+    fun refresh() {
+        if (server.config == null) return
+        Backup.schedule(context)
+        scope.launch { runCatching { server.sync() } }
     }
 
     fun stop() = context.contentResolver.unregisterContentObserver(observer)
@@ -216,6 +251,7 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
     fun reload(debounce: Boolean = false) {
         loadJob?.cancel()
         if (!granted) {
+            phone = emptyList()
             all = emptyList()
             albums = emptyList()
             trash = emptyList()
@@ -230,10 +266,23 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         loadJob = scope.launch {
             if (debounce) delay(350)
             try {
+                val config = server.config
+                val whole = !partial
                 val (items, folders, bin) = withContext(Dispatchers.IO) {
                     val list = MediaStoreRepo.load(context, allowedImages, allowedVideos)
-                    Triple(list, MediaStoreRepo.albums(list),
-                        runCatching { MediaStoreRepo.trash(context, allowedImages, allowedVideos) }.getOrDefault(emptyList()))
+                    // Null: il cestino non si è letto, e non si può dire cosa manca.
+                    val binned = runCatching { MediaStoreRepo.trash(context, allowedImages, allowedVideos) }.getOrNull()
+                    phone = list
+                    if (config == null) Triple(list, MediaStoreRepo.albums(list), binned.orEmpty())
+                    else {
+                        if (whole && binned != null) moved(list + binned)
+                        val links = server.store.links()
+                        val stored = server.store.items()
+                        unsaved = Backup.todo(list, links, stored, server.folders).count { it.bucket.lowercase() in server.folders }
+                        val (merged, bin) = Server.merge(list, binned.orEmpty(), links, stored, config.url)
+                        hearts(merged)
+                        Triple(merged, MediaStoreRepo.albums(merged), bin)
+                    }
                 }
                 val keys = (items + bin).mapTo(HashSet()) { it.key }
                 all = items
@@ -258,6 +307,33 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         }
     }
 
+    /** Le foto tolte dal telefono ma ancora sul NAS si portano dietro persone e animali riconosciuti. */
+    private fun moved(phone: List<Media>) {
+        val here = phone.mapTo(HashSet()) { it.key }
+        val gone = server.store.links().filterKeys { it !in here }
+        if (gone.isEmpty() || here.isEmpty() && gone.size > 100) return // scheda di memoria non ancora pronta
+        val ids = server.store.items().associate { it.hash to it.id }
+        faces.rekey(gone.entries.mapNotNull { (key, link) -> ids[link.hash]?.let { key to "s$it" } })
+        server.store.unlink(gone.keys)
+    }
+
+    /** I preferiti di ciò che sta sul NAS li sa il server, tranne quelli appena cambiati qui. */
+    private suspend fun hearts(merged: List<Media>) {
+        val pending = server.store.hearts()
+        val known = server.store.items().associate { it.id to it.favorite }
+        withContext(Dispatchers.Main) {
+            val on = favorites.toHashSet()
+            merged.forEach { m ->
+                val value = pending[m.server] ?: known[m.server] ?: return@forEach
+                if (value) on += m.key else on -= m.key
+            }
+            if (on != favorites) {
+                favorites = on
+                prefs.edit().putStringSet("favorites", on).apply()
+            }
+        }
+    }
+
     fun setCols(n: Int) {
         columns = n
         prefs.edit().putInt("columns", n).apply()
@@ -269,6 +345,11 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         val allFav = items.all { it.key in favorites }
         favorites = if (allFav) favorites - items.map { it.key }.toSet() else favorites + items.map { it.key }
         prefs.edit().putStringSet("favorites", favorites).apply()
+        val ids = items.filter { it.server > 0 }.map { it.server }
+        if (ids.isNotEmpty()) scope.launch {
+            withContext(Dispatchers.IO) { ids.forEach { server.store.heart(it, !allFav) } }
+            runCatching { server.sync() } // senza rete aspettano nella coda
+        }
         toast = if (allFav) "Tolto dai preferiti" else "Aggiunto ai preferiti"
     }
 
@@ -280,6 +361,7 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
 
     fun share(items: List<Media>) {
         if (items.isEmpty()) return
+        if (items.any { it.remote }) return fetch(items)
         val uris = ArrayList<Uri>(items.map { it.uri })
         val type = when {
             items.all { it.video } -> "video/*"
@@ -294,54 +376,165 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         runCatching { context.startActivity(Intent.createChooser(send, "Condividi").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { toast = "Condivisione non riuscita" }
     }
 
-    fun delete(items: List<Media>) {
-        confirm = emptyList()
-        if (items.isEmpty()) return
-        val resolver = context.contentResolver
-        if (Build.VERSION.SDK_INT >= 30) return ask("Spostato nel cestino") { MediaStore.createTrashRequest(resolver, items.map { it.uri }, true) }
-        done = "Eliminato"
+    /** Per condividere serve il file: quelli che stanno solo sul NAS si scaricano nella cache. */
+    private fun fetch(items: List<Media>) {
+        toast = "Scarico dal NAS…"
         scope.launch {
-            for ((index, item) in items.withIndex()) {
+            try {
+                val dir = java.io.File(context.cacheDir, "shared").apply { deleteRecursively() }
+                share(items.mapIndexed { i, m ->
+                    if (!m.remote) return@mapIndexed m
+                    val file = java.io.File(dir, "$i/${m.name}")
+                    withContext(Dispatchers.IO) {
+                        file.parentFile!!.mkdirs()
+                        file.outputStream().use { server.download(m, it) }
+                    }
+                    m.copy(remote = false, uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.files", file))
+                })
+            } catch (e: ServerException) { toast = e.message }
+            catch (_: java.io.IOException) { toast = "Spazio insufficiente sul telefono" }
+        }
+    }
+
+    /** Riporta sul telefono gli originali che stanno solo sul NAS. */
+    fun download(items: List<Media>) {
+        val wanted = items.filter { it.remote }
+        if (wanted.isEmpty()) return
+        selection = emptySet()
+        toast = "Scarico dal NAS…"
+        scope.launch {
+            try {
+                wanted.forEach { saveCopy(context, it) { out -> server.download(it, out) } }
+                toast = "Salvato sul telefono"
+            } catch (e: ServerException) { toast = e.message }
+            catch (_: java.io.IOException) { toast = "Spazio insufficiente sul telefono" }
+            viewer = null
+            reload()
+        }
+    }
+
+    /** Salva sul NAS questi, anche fuori dalle cartelle del backup. */
+    fun upload(items: List<Media>) {
+        toast = "Salvo sul NAS…"
+        scope.launch {
+            toast = try { Backup.run(context, items); "Salvato sul NAS" } catch (e: ServerException) { e.message }
+        }
+    }
+
+    /** Fa partire il backup, dopo i permessi. */
+    fun backUp() {
+        server.problem = null
+        Backup.schedule(context)
+        toast = if (Backup.waiting(context)) "Parte appena c’è il Wi-Fi" else "Backup avviato"
+    }
+
+    fun disconnect() {
+        question = Question("Scollegare il server?", "Il backup si ferma. Sul NAS resta tutto, ma qui non vedrai più le foto che stanno solo lì.", listOf(Choice("Scollega", true) {
+            scope.launch {
+                server.disconnect()
+                Backup.schedule(context)
+                withContext(Dispatchers.IO) { SingletonImageLoader.get(context).run { diskCache?.clear(); memoryCache?.clear() } }
+                navigate(Route())
+                viewer = null
+            }
+        }))
+    }
+
+    // ---------- eliminare ----------
+
+    /** "Elimina": quello che sta anche sul NAS si può togliere solo dal telefono. */
+    fun remove(items: List<Media>) {
+        if (items.isEmpty()) return
+        val both = items.filter { !it.remote && it.server > 0 }
+        val local = items.filter { !it.remote }
+        val everywhere = { write(local) { discard(items) } }
+        question = when {
+            both.isNotEmpty() -> Question("Da dove vuoi eliminare?",
+                (if (both.size == 1) "Una copia è al sicuro sul NAS." else "${both.size} hanno una copia al sicuro sul NAS.") +
+                    " Se liberi solo il telefono ${if (both.size == 1) "la vedrai" else "li vedrai"} ancora qui, dal server." +
+                    (if (both.size == local.size) "" else if (Build.VERSION.SDK_INT >= 30) " Quelli non ancora sul NAS restano sul telefono."
+                    else " Quelli non ancora sul NAS restano sul telefono; se invece elimini tutto, quelli si perdono per sempre."),
+                listOf(Choice("Solo dal telefono") { free(both) }, Choice("Dal telefono e dal NAS", true, everywhere)))
+            Build.VERSION.SDK_INT < 30 && local.isNotEmpty() -> Question("Eliminare definitivamente?",
+                "Elementi selezionati: ${items.size}. Questa operazione è irreversibile.", listOf(Choice("Elimina", true, everywhere)))
+            else -> return everywhere()
+        }
+    }
+
+    private fun write(items: List<Media>, run: () -> Unit) { if (Build.VERSION.SDK_INT <= 28 && items.isNotEmpty()) writing = run else run() }
+
+    private fun discard(items: List<Media>) {
+        val ids = items.filter { it.server > 0 }.map { it.server }
+        start(Work(Act.TRASH, items.filter { !it.remote }, if (Build.VERSION.SDK_INT >= 30 || items.all { it.remote }) "Spostato nel cestino" else "Eliminato") { server.act("/api/trash", ids) })
+    }
+
+    /** Toglie dal telefono solo ciò che il server conferma di avere, chiedendoglielo in questo momento. */
+    fun free(items: List<Media>) = write(items) {
+        toast = "Controllo le copie sul NAS…"
+        scope.launch {
+            val safe = try { Backup.safe(context, items) } catch (e: ServerException) { toast = e.message; return@launch }
+            if (safe.isEmpty()) toast = "Il NAS non conferma queste copie: non tolgo nulla"
+            else start(Work(Act.DELETE, safe, "Liberati ${MediaStoreRepo.bytes(safe.sumOf { it.size })}" + if (safe.size < items.size) " · ${items.size - safe.size} restano qui" else "") {})
+        }
+    }
+
+    fun restore(items: List<Media>) = start(Work(Act.RESTORE, items.filter { !it.remote }, "Ripristinato") { server.act("/api/restore", items.filter { it.server > 0 }.map { it.server }) })
+
+    fun erase(items: List<Media>) {
+        val run = { start(Work(Act.DELETE, items.filter { !it.remote }, "Eliminato definitivamente") { server.act("/api/erase", items.filter { it.server > 0 }.map { it.server }) }) }
+        // Per i file del telefono chiede già Android; il server non chiede.
+        if (items.none { it.server > 0 }) run()
+        else question = Question("Eliminare definitivamente?", "Elementi selezionati: ${items.size}. Spariscono anche dal NAS: questa operazione è irreversibile.", listOf(Choice("Elimina", true, run)))
+    }
+
+    private fun start(next: Work) {
+        if (next.items.isEmpty()) return finish(next)
+        val resolver = context.contentResolver
+        if (Build.VERSION.SDK_INT >= 30) {
+            // Android accetta al massimo 2000 elementi per volta: chiede conferma e poi fa il lavoro.
+            val uris = next.items.take(2000).map { it.uri }
+            try {
+                pendingRequest = when (next.act) {
+                    Act.TRASH -> MediaStore.createTrashRequest(resolver, uris, true)
+                    Act.RESTORE -> MediaStore.createTrashRequest(resolver, uris, false)
+                    Act.DELETE -> MediaStore.createDeleteRequest(resolver, uris)
+                }.intentSender
+                work = Work(next.act, next.items.drop(2000), next.message, next.then)
+            } catch (_: Exception) { toast = "Operazione non riuscita. Prova con meno elementi." }
+            return
+        }
+        scope.launch {
+            for ((index, item) in next.items.withIndex()) {
                 try {
                     check(withContext(Dispatchers.IO) { resolver.delete(item.uri, null, null) } > 0)
                 } catch (e: Exception) {
                     if (Build.VERSION.SDK_INT == 29 && e is RecoverableSecurityException) {
-                        retry = items.drop(index)
+                        work = Work(next.act, next.items.drop(index), next.message, next.then)
                         pendingRequest = e.userAction.actionIntent.intentSender
                     } else toast = "Eliminazione interrotta"
                     reload()
                     return@launch
                 }
             }
-            afterDelete(true)
+            finish(next)
         }
     }
 
-    /** Chiede conferma ad Android, che poi fa il lavoro. */
-    private fun ask(message: String, request: () -> PendingIntent) {
-        done = message
-        try { pendingRequest = request().intentSender }
-        catch (_: Exception) { toast = "Operazione non riuscita. Prova con meno elementi." }
-    }
-
-    @RequiresApi(30)
-    fun restore(items: List<Media>) = ask("Ripristinato") { MediaStore.createTrashRequest(context.contentResolver, items.map { it.uri }, false) }
-
-    /** Android accetta al massimo 2000 elementi per volta: un cestino più pieno si svuota in più passaggi. */
-    @RequiresApi(30)
-    fun erase(items: List<Media>) = ask("Eliminato definitivamente") { MediaStore.createDeleteRequest(context.contentResolver, items.take(2000).map { it.uri }) }
-
+    /** Android ha risposto: si continua con quelli che mancano, o si chiude. */
     fun afterDelete(ok: Boolean) {
         pendingRequest = null
-        val remaining = retry
-        retry = emptyList()
-        if (ok && remaining.isNotEmpty()) return delete(remaining)
-        if (ok) {
-            selection = emptySet()
-            viewer = null
-            toast = done
+        val left = work
+        work = null
+        if (ok && left != null) start(left) else reload()
+    }
+
+    private fun finish(last: Work) {
+        selection = emptySet()
+        viewer = null
+        scope.launch {
+            toast = try { if (server.config != null) last.then(); last.message } catch (e: ServerException) { e.message }
+            reload()
         }
-        reload()
     }
 
     fun checkUpdate(silent: Boolean) {

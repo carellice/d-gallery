@@ -60,7 +60,16 @@ internal class SlideContent(private val context: Context, private val slides: Sl
         } catch (_: Exception) { missing() }
     }
 
+    /** Dal server arriva già a pezzi, con le sue intestazioni; delle foto la versione per lo schermo. */
+    private fun remote(m: Media, range: String?): WebResourceResponse {
+        val conn = Server.get(context).stream(m.screen.takeUnless { m.video } ?: m.uri, range)
+        check(conn.responseCode in 200..299)
+        val headers = listOf("Content-Length", "Content-Range", "Accept-Ranges").mapNotNull { name -> conn.getHeaderField(name)?.let { name to it } }.toMap()
+        return WebResourceResponse(conn.contentType, null, conn.responseCode, if (conn.responseCode == 206) "Partial Content" else "OK", headers, conn.inputStream)
+    }
+
     internal fun stream(m: Media, range: String?): WebResourceResponse {
+        if (m.remote) return remote(m, range)
         val parts = range?.let { Regex("bytes=([0-9]+)-([0-9]*)").matchEntire(it)?.groupValues }
         val start = parts?.get(1)?.toLong() ?: 0L
         val end = minOf(parts?.get(2)?.toLongOrNull() ?: Long.MAX_VALUE, m.size - 1)
