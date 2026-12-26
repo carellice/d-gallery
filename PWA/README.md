@@ -37,9 +37,10 @@ Senza Tailscale D Gallery funziona in HTTP nella rete di casa: password e foto p
 
 Serve D Gallery 4.0.0 o successiva ([scarica l'APK](https://github.com/carellice/d-gallery/releases/latest)).
 Apri le opzioni e tocca **Backup sul tuo NAS**: indirizzo del server, nome utente e password (o crea
-l'account col codice di invito), poi scegli le cartelle. La fotocamera c'è sempre.
+l'account col codice di invito), poi scegli le cartelle, o **Tutte le cartelle**. La fotocamera c'è sempre.
 
 - Il backup parte ogni ora e quando apri l'app, solo in Wi-Fi. Dalle opzioni puoi permettere i dati mobili.
+- **Metti in pausa il backup** (nelle opzioni, o *Pausa* nella notifica) lo ferma finché non lo riprendi.
 - I file arrivano **identici**, luogo e data compresi. Un file vale come salvato solo quando il server lo
   ha riletto dal suo disco e la sua impronta SHA-256 è quella del file sul telefono.
 - Un invio interrotto riprende da dove era arrivato.

@@ -225,13 +225,28 @@ class Server private constructor(context: Context) {
     /** Cartelle del telefono da salvare, per nome in minuscolo. La fotocamera c'è sempre. */
     var folders by mutableStateOf(sp.getStringSet("folders", emptySet())!! + CAMERA)
         private set
+    /** Tutte le cartelle del telefono, anche quelle che nasceranno dopo. La scelta in [folders] resta per quando si toglie. */
+    var everything by mutableStateOf(sp.getBoolean("everything", false))
+        private set
+    /** Il backup automatico è in pausa finché non lo si riprende. */
+    var paused by mutableStateOf(sp.getBoolean("paused", false))
+        private set
     /** Backup anche con i dati mobili. */
     var mobile by mutableStateOf(sp.getBoolean("mobile", false))
         private set
 
-    fun chooseFolders(names: Set<String>) {
+    fun chooseFolders(names: Set<String>, all: Boolean) {
         folders = names + CAMERA
-        sp.edit().putStringSet("folders", folders).apply()
+        everything = all
+        sp.edit().putStringSet("folders", folders).putBoolean("everything", all).apply()
+    }
+
+    /** La cartella di [m] è tra quelle da salvare. */
+    fun saves(m: Media) = everything || m.bucket.lowercase() in folders
+
+    fun pause(on: Boolean) {
+        paused = on
+        sp.edit().putBoolean("paused", on).apply()
     }
 
     fun allowMobile(on: Boolean) {
@@ -263,6 +278,7 @@ class Server private constructor(context: Context) {
     suspend fun disconnect() {
         runCatching { post("/api/logout", JSONObject()) }
         sp.edit().remove("token").apply()
+        pause(false)
         config = null
         problem = null
         withContext(Dispatchers.IO) { store.clear() }

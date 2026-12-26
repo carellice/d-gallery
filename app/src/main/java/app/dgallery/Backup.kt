@@ -3,6 +3,7 @@ package app.dgallery
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
@@ -46,7 +47,7 @@ object Backup {
     fun schedule(context: Context) {
         val server = Server.get(context)
         val work = WorkManager.getInstance(context)
-        if (server.config == null) {
+        if (server.config == null || server.paused) {
             work.cancelUniqueWork(HOURLY)
             work.cancelUniqueWork(NOW)
             return
@@ -59,6 +60,12 @@ object Backup {
             OneTimeWorkRequestBuilder<BackupWorker>().setConstraints(rules).build())
     }
 
+    /** Ferma anche il file in corso: alla ripresa continua da dove il server era arrivato. */
+    fun pause(context: Context) {
+        Server.get(context).pause(true)
+        schedule(context)
+    }
+
     /** Il backup sta aspettando il Wi-Fi. */
     fun waiting(context: Context): Boolean {
         val network = context.getSystemService(ConnectivityManager::class.java)
@@ -66,16 +73,16 @@ object Backup {
     }
 
     /** I file da guardare: cambiati o mai letti nelle cartelle scelte, e quelli che sembrano già sul NAS anche se la cartella non è scelta. */
-    internal fun todo(phone: List<Media>, links: Map<String, Link>, items: List<Item>, folders: Set<String>): List<Media> {
+    internal fun todo(phone: List<Media>, links: Map<String, Link>, items: List<Item>, saves: (Media) -> Boolean): List<Media> {
         val known = items.mapTo(HashSet()) { it.hash }
         val alike = items.mapTo(HashSet()) { it.name.lowercase() to it.size }
         return phone.filter { m ->
             if (m.size <= 0) return@filter false
             val link = links[m.key]?.takeIf { it.of(m) }
             when {
-                link == null -> m.bucket.lowercase() in folders || (m.name.lowercase() to m.size) in alike
+                link == null -> saves(m) || (m.name.lowercase() to m.size) in alike
                 link.state.isNotEmpty() || link.hash in known -> false
-                else -> m.bucket.lowercase() in folders
+                else -> saves(m)
             }
         }
     }
@@ -103,7 +110,7 @@ object Backup {
         if (!Access.originals(context)) throw ServerException("Per il backup manca un permesso: tocca «Backup» nelle opzioni")
         val access = Access.of(context)
         val links = store.links()
-        val list = only ?: todo(MediaStoreRepo.load(context, access.photos, access.clips), links, store.items(), server.folders)
+        val list = only ?: todo(MediaStoreRepo.load(context, access.photos, access.clips), links, store.items(), server::saves)
         if (list.isEmpty()) return
         val hearts = context.getSharedPreferences("dgallery", Context.MODE_PRIVATE).getStringSet("favorites", emptySet())!!
         val sent = HashSet<String>()
@@ -128,7 +135,7 @@ object Backup {
                     state.getString("state") == "ok" -> if (heart) store.heart(state.getLong("id"), true)
                     state.getString("state") == "trashed" -> if (only != null) server.act("/api/restore", listOf(state.getLong("id")))
                     state.getString("state") == "erased" && only == null -> store.link(m.key, link.copy(state = Link.ERASED))
-                    only == null && m.bucket.lowercase() !in server.folders -> Unit
+                    only == null && !server.saves(m) -> Unit
                     else -> try {
                         val size = length(context, m)
                         server.upload(m, link.hash, size, state.optLong("offset"), heart, { open(context, m) }) { bytes ->
@@ -218,10 +225,16 @@ class BackupWorker(context: Context, params: WorkerParameters) : CoroutineWorker
         val manager = applicationContext.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(NotificationChannel("backup", "Backup sul NAS", NotificationManager.IMPORTANCE_LOW))
         val open = PendingIntent.getActivity(applicationContext, 0, Intent(applicationContext, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val pause = PendingIntent.getBroadcast(applicationContext, 0, Intent(applicationContext, PauseReceiver::class.java), PendingIntent.FLAG_IMMUTABLE)
         val notification = NotificationCompat.Builder(applicationContext, "backup")
             .setSmallIcon(android.R.drawable.stat_sys_upload).setContentTitle("Backup sul NAS").setContentText("$p")
             .setProgress(p.total, p.done, false).setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open)
-            .addAction(0, "Ferma", WorkManager.getInstance(applicationContext).createCancelPendingIntent(id)).build()
+            .addAction(0, "Pausa", pause).build()
         return if (Build.VERSION.SDK_INT >= 29) ForegroundInfo(1, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else ForegroundInfo(1, notification)
     }
+}
+
+/** «Pausa» dalla notifica del backup. */
+class PauseReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) = Backup.pause(context)
 }

@@ -117,7 +117,7 @@ private fun Header(h: Hub) {
         folder != null -> count(folder.items.size, "elemento", "elementi")
         h.route.tab == 1 -> count(h.albums.size, "cartella", "cartelle")
         h.route.tab == 2 -> remember(h.all, h.favorites) { count(h.all.count(h::isFavorite), "elemento", "elementi") }
-        else -> count(h.all.size, "elemento", "elementi") + Backup.progress?.let { " · backup $it" }.orEmpty()
+        else -> count(h.all.size, "elemento", "elementi") + (Backup.progress?.let { " · backup $it" } ?: if (h.server.paused) " · backup in pausa" else "")
     }
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp).heightIn(min = 84.dp),
         verticalAlignment = Alignment.CenterVertically) {

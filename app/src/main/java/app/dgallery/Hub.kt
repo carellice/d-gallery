@@ -278,7 +278,7 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
                         if (whole && binned != null) moved(list + binned)
                         val links = server.store.links()
                         val stored = server.store.items()
-                        unsaved = Backup.todo(list, links, stored, server.folders).count { it.bucket.lowercase() in server.folders }
+                        unsaved = Backup.todo(list, links, stored, server::saves).count(server::saves)
                         val (merged, bin) = Server.merge(list, binned.orEmpty(), links, stored, config.url)
                         hearts(merged)
                         Triple(merged, MediaStoreRepo.albums(merged), bin)
@@ -421,11 +421,17 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         }
     }
 
-    /** Fa partire il backup, dopo i permessi. */
+    /** Fa partire il backup, dopo i permessi. Se era in pausa, riprende. */
     fun backUp() {
         server.problem = null
+        server.pause(false)
         Backup.schedule(context)
         toast = if (Backup.waiting(context)) "Parte appena c’è il Wi-Fi" else "Backup avviato"
+    }
+
+    fun pauseBackup() {
+        Backup.pause(context)
+        toast = "Backup in pausa"
     }
 
     fun disconnect() {

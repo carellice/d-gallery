@@ -24,7 +24,7 @@ D Gallery ha una versione per [CasaOS](PWA/README.md), da installare sul tuo ser
 curl -fsSL https://raw.githubusercontent.com/carellice/d-gallery/main/PWA/casaos/installa.sh | sudo bash
 ```
 
-Poi, nelle opzioni dell’app, tocca **Backup sul tuo NAS**. Le foto e i video della fotocamera, e delle cartelle che scegli, vanno sul server da soli quando c’è il Wi-Fi. **Libera spazio sul telefono** toglie dal telefono solo gli originali che il server conferma di avere in quel momento. Li ritrovi nella stessa griglia, con una nuvoletta, e da qualunque browser. **Scarica** li riporta sul telefono.
+Poi, nelle opzioni dell’app, tocca **Backup sul tuo NAS**. Le foto e i video della fotocamera, e delle cartelle che scegli, vanno sul server da soli quando c’è il Wi-Fi. Con **Tutte le cartelle** le salvi tutte, anche quelle che nasceranno dopo. **Metti in pausa il backup**, nelle opzioni o con **Pausa** nella notifica, lo ferma finché non lo riprendi. **Libera spazio sul telefono** toglie dal telefono solo gli originali che il server conferma di avere in quel momento. Li ritrovi nella stessa griglia, con una nuvoletta, e da qualunque browser. **Scarica** li riporta sul telefono.
 
 Dopo aver liberato il telefono, gli originali stanno solo sul disco del server: tienine una seconda copia.
 

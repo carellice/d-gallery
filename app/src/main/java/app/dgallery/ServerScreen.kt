@@ -42,15 +42,21 @@ internal fun ServerCard(h: Hub, allowBackup: () -> Unit) {
         val progress = Backup.progress
         val todo = h.unsaved
         val blocked = !Access.originals(context)
-        OptionRow(if (server.problem != null || blocked) Icons.Rounded.CloudOff else if (todo == 0) Icons.Rounded.CloudDone else Icons.Rounded.CloudUpload, "Backup", when {
+        OptionRow(if (server.problem != null || blocked || server.paused) Icons.Rounded.CloudOff else if (todo == 0) Icons.Rounded.CloudDone else Icons.Rounded.CloudUpload, "Backup", when {
             progress != null -> "Salvo $progress" + if (progress.part > 0) " · ${(progress.part * 100).toInt()}%" else ""
             blocked -> "Serve un permesso per copiare le foto con il luogo in cui sono state scattate. Tocca per darlo."
+            server.paused -> "In pausa" + (if (todo > 0) ", " + count(todo, "elemento da salvare", "elementi da salvare") else "") + ". Tocca per riprendere."
             server.problem != null -> "${server.problem}. Tocca per riprovare."
             todo == 0 -> "Tutto al sicuro sul NAS"
             else -> count(todo, "elemento da salvare", "elementi da salvare") + if (Backup.waiting(context)) ", appena c’è il Wi-Fi" else ". Tocca per farlo ora."
         }) { if (blocked) allowBackup() else h.backUp() }
         progress?.let { p ->
             LinearProgressIndicator({ (p.done + p.part) / p.total }, Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp).height(4.dp))
+        }
+        if (!blocked) {
+            Divider()
+            if (server.paused) OptionRow(Icons.Rounded.PlayArrow, "Riprendi il backup", "Le nuove foto e i nuovi video restano solo sul telefono") { h.backUp() }
+            else OptionRow(Icons.Rounded.Pause, "Metti in pausa il backup", "Si ferma finché non lo riprendi") { h.pauseBackup() }
         }
         Divider()
         val free = h.freeable
@@ -76,7 +82,7 @@ internal fun ServerCard(h: Hub, allowBackup: () -> Unit) {
     }
 }
 
-private fun folderNames(h: Hub): String =
+private fun folderNames(h: Hub): String = if (h.server.everything) "Tutte, anche quelle nuove" else
     (listOf("Camera") + h.albums.map { it.name }.filter { it.lowercase() in h.server.folders }).distinctBy { it.lowercase() }.joinToString(", ")
 
 /** Collega il server; quando è collegato, le cartelle da salvare. */
@@ -135,6 +141,7 @@ private fun Connect(h: Hub) {
 private fun FolderChoice(h: Hub, allowBackup: () -> Unit) {
     val server = h.server
     var chosen by remember { mutableStateOf(server.folders) }
+    var everything by remember { mutableStateOf(server.everything) }
     val local = remember(h.all) { h.all.filter { !it.remote }.groupBy { it.bucket.lowercase() }.values.sortedWith(compareByDescending<List<Media>> { it[0].bucket.equals("Camera", true) }.thenByDescending { it.size }) }
     Text("Cosa salvare", color = DF.Text, style = type.headlineMedium)
     Text("Le foto e i video di queste cartelle vanno sul NAS da soli, quando c’è il Wi-Fi. La fotocamera c’è sempre.",
@@ -142,30 +149,43 @@ private fun FolderChoice(h: Hub, allowBackup: () -> Unit) {
     if (h.partial) Text("Hai dato accesso solo ad alcune foto: il backup vede solo quelle. Puoi cambiarlo da Permessi di accesso.",
         Modifier.padding(bottom = 16.dp), DF.Primary, style = type.bodyMedium)
     Column(Modifier.card()) {
-        local.forEachIndexed { i, items ->
-            if (i > 0) Divider()
+        Row(Modifier.semantics { stateDescription = if (everything) "Attivo" else "Non attivo" }
+            .press(.97f, role = Role.Checkbox) { everything = !everything }
+            .fillMaxWidth().heightIn(min = 62.dp).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Rounded.PhotoLibrary, null, Modifier.size(44.dp).padding(10.dp), DF.Primary)
+            Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
+                Text("Tutte le cartelle", color = DF.Text, style = type.titleSmall)
+                Text("Anche quelle che nasceranno dopo", color = DF.Muted, style = type.bodySmall)
+            }
+            Check(everything)
+        }
+        local.forEach { items ->
+            Divider()
             val name = items[0].bucket
             val key = name.lowercase()
             val fixed = key == Server.CAMERA
-            val on = key in chosen
+            val on = everything || key in chosen
             Row(Modifier.semantics { contentDescription = name; stateDescription = if (on) "Salvata" else "Non salvata" }
-                .press(.97f, !fixed, Role.Checkbox) { chosen = if (on) chosen - key else chosen + key }
+                .press(.97f, !fixed && !everything, Role.Checkbox) { chosen = if (on) chosen - key else chosen + key }
                 .fillMaxWidth().heightIn(min = 62.dp).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Picture(items.first(), Modifier.size(44.dp).clip(RoundedCornerShape(12.dp)))
                 Column(Modifier.weight(1f).padding(horizontal = 14.dp)) {
                     Text(name, color = DF.Text, style = type.titleSmall)
                     Text(count(items.size, "elemento", "elementi") + " · " + MediaStoreRepo.bytes(items.sumOf { it.size }), color = DF.Muted, style = type.bodySmall)
                 }
-                Icon(if (on) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, null, Modifier.size(26.dp), if (on) DF.Primary else DF.Muted)
+                Check(on)
             }
         }
     }
     GoldButton("Salva e avvia il backup", Modifier.padding(top = 18.dp).fillMaxWidth(), Icons.Rounded.CloudUpload) {
-        server.chooseFolders(chosen)
+        server.chooseFolders(chosen, everything)
         h.serverOpen = false
         allowBackup()
     }
 }
+
+@Composable
+private fun Check(on: Boolean) = Icon(if (on) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, null, Modifier.size(26.dp), if (on) DF.Primary else DF.Muted)
 
 @Composable
 private fun Field(value: String, hint: String, keyboard: KeyboardType, last: Boolean = false, change: (String) -> Unit) {

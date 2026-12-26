@@ -51,9 +51,10 @@ class ServerTest {
             phone("i4", "d.jpg", 4), phone("i5", "e.jpg", 5), phone("i6", "f.jpg", 6, size = 777, bucket = "Altro"))
         val links = mapOf("i1" to link(1), "i2" to link(2, modified = 1), "i4" to link(9), "i5" to link(8).copy(state = Link.ERASED))
         val items = listOf(nas(1, "a.jpg", 1), nas(6, "F.jpg", 6, size = 777))
-        val todo = Backup.todo(phone, links, items, setOf("camera"))
+        val todo = Backup.todo(phone, links, items) { it.bucket == "Camera" }
         // Cambiata, sparita dal server, e una che sembra già lì. Non quella eliminata dal NAS né la cartella non scelta.
         assertEquals(listOf("i2", "i4", "i6"), todo.map { it.key })
+        assertEquals("Tutte le cartelle", listOf("i2", "i3", "i4", "i6"), Backup.todo(phone, links, items) { true }.map { it.key })
     }
 
     @Test fun libraryArrivesInPieces() {
