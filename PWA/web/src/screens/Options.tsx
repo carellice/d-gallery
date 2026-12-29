@@ -2,7 +2,8 @@ import { useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { bytes, count } from '../../../shared/media.ts'
 import { api } from '../lib/api.ts'
-import { forgetCache, forgetFaces, refresh, set, setColumns, setSession, toast, useStore } from '../lib/store.ts'
+import { forgetCache, forgetFaces, navigate, refresh, set, setColumns, setSession, toast, useStore, VAULT } from '../lib/store.ts'
+import { lock } from '../lib/vault.ts'
 import { pickFiles } from '../lib/upload.ts'
 import { applyUpdate, checkUpdate } from '../lib/update.ts'
 import { Bouncy, Chip, danger, Field, Gap, GoldButton, Icon, Logo, OptionRow, Sheet } from '../components/ui.tsx'
@@ -34,6 +35,7 @@ function Content({ close }: { close: () => void }) {
     setScanning(false)
   }
   const logout = async () => {
+    await lock()
     await api('/api/logout', { method: 'POST' }).catch(() => { /* the session ends here anyway */ })
     await forgetCache()
     setSession(null)
@@ -89,6 +91,8 @@ function Content({ close }: { close: () => void }) {
       </div>
       <Gap h={14} />
       <div className="card">
+        <OptionRow icon="fingerprint" title="Sezione protetta" detail={s.protection ? 'Attiva: si apre solo con il PIN, l’impronta o il volto' : 'Attivala per nascondere foto e video dietro a un PIN'} onClick={() => { close(); navigate({ tab: 1, folder: VAULT }) }} />
+        <Line />
         <OptionRow icon="lock" title="Cambia password" detail={`Sei entrato come ${s.session?.username}`} onClick={() => setForm(form === 'password' ? null : 'password')} />
         <Fold open={form === 'password'}><PasswordForm done={() => setForm(null)} /></Fold>
         <Line />
@@ -158,7 +162,7 @@ function DeleteForm() {
   }
   return (
     <Form error={error} submit={() => void submit()}>
-      <div className="t-body-m">L’account, i preferiti e il cestino spariscono. Le foto e i video restano sul server, in una cartella con il tuo nome e la scritta “eliminato”.</div>
+      <div className="t-body-m">L’account, i preferiti e il cestino spariscono. Le foto e i video restano sul server, in una cartella con il tuo nome e la scritta “eliminato”. Quello che è nella sezione protetta si perde per sempre.</div>
       <Field value={password} onChange={setPassword} placeholder="Password" type="password" autoComplete="current-password" />
       <GoldButton text="Elimina account" dense danger onClick={() => void submit()} />
     </Form>

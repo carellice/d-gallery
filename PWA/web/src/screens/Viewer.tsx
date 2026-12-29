@@ -5,6 +5,7 @@ import { albumOf, back, download, favorite, fileUrl, getStore, previewUrl, set, 
 import { Action, Bouncy, danger, gold, Gap, Icon, Sheet, Tool, type IconName } from '../components/ui.tsx'
 import { enterDefault, spring, tween } from '../components/motion.ts'
 import { TrashActions } from './Library.tsx'
+import { ProtectedActions } from './Protected.tsx'
 
 const SPACING = 10
 const SLOP = 8
@@ -16,6 +17,7 @@ export function Viewer() {
   const { items, index } = useStore((s) => s.viewer)!
   const closing = useStore((s) => s.closing)
   const item = items[index]
+  const protection = useStore((s) => s.protection)
   const root = useRef<HTMLDivElement>(null)
   const frame = useRef<HTMLDivElement>(null)
   const [chrome, setChrome] = useState(true)
@@ -99,7 +101,7 @@ export function Viewer() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (getStore().confirm || details) return
+      if (getStore().confirm || getStore().protecting || details) return
       if (e.key === 'ArrowRight') go(getStore().viewer!.index + 1)
       if (e.key === 'ArrowLeft') go(getStore().viewer!.index - 1)
     }
@@ -169,11 +171,12 @@ export function Viewer() {
               )}
               <div style={{ width: '100%', padding: '0 20px 12px', maxWidth: 460, pointerEvents: 'auto' }}>
                 <div className="bar row" style={{ height: 68, padding: 6 }}>
-                  {item.trashedAt ? <TrashActions items={() => [item]} /> : (
+                  {item.id < 0 ? <><Action icon="download" label="Scarica" onClick={() => download([item])} /><ProtectedActions items={() => [item]} /></> : item.trashedAt ? <TrashActions items={() => [item]} /> : (
                     <>
                       <Action icon="share" label="Condividi" onClick={() => void share([item])} />
                       <Action icon="download" label="Scarica" onClick={() => download([item])} />
                       <Action icon={item.favorite ? 'favorite' : 'favorite_border'} label="Preferiti" color={item.favorite ? gold : undefined} scale={item.favorite ? 1.2 : 1} onClick={() => favorite([item])} />
+                      {protection && <Action icon="lock" label="Proteggi" onClick={() => set({ protecting: [item] })} />}
                       <Action icon="delete_outline" label="Elimina" color={danger} onClick={() => trash([item])} />
                     </>
                   )}

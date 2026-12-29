@@ -11,6 +11,7 @@ import * as data from './db.ts'
 import * as accounts from './accounts.ts'
 import * as faces from './faces.ts'
 import * as media from './media.ts'
+import * as vault from './vault.ts'
 
 const PORT = Number(process.env.PORT ?? 8080)
 const HTTPS_PORT = Number(process.env.HTTPS_PORT ?? 8443)
@@ -103,12 +104,16 @@ const types: Record<string, string> = {
   '.ico': 'image/x-icon', '.crt': 'application/x-x509-ca-cert', '.txt': 'text/plain; charset=utf-8',
 }
 
-/** Sends a file, with HTTP ranges ("bytes=start-end") so videos can be sought and Safari can play them. */
 function sendFile(req: IncomingMessage, res: ServerResponse, file: string, cache: string, type?: string) {
-  const stat = statSync(file)
-  const etag = `"${stat.size.toString(16)}-${stat.mtimeMs.toString(16)}"`
+  const { size, mtimeMs } = statSync(file)
+  sendBytes(req, res, { size, etag: `"${size.toString(16)}-${mtimeMs.toString(16)}"`, read: (start, end) => createReadStream(file, { start, end }) },
+    cache, type ?? types[extname(file).toLowerCase()] ?? 'application/octet-stream')
+}
+
+/** Sends a file, with HTTP ranges ("bytes=start-end") so videos can be sought and Safari can play them. */
+function sendBytes(req: IncomingMessage, res: ServerResponse, { size, etag, read }: { size: number; etag: string; read: (start: number, end: number) => NodeJS.ReadableStream }, cache: string, type: string) {
   const headers = {
-    'Content-Type': type ?? types[extname(file).toLowerCase()] ?? 'application/octet-stream',
+    'Content-Type': type,
     'Cache-Control': cache,
     'Accept-Ranges': 'bytes',
     'X-Content-Type-Options': 'nosniff',
@@ -116,18 +121,18 @@ function sendFile(req: IncomingMessage, res: ServerResponse, file: string, cache
   }
   const range = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? '')
   if (range && (range[1] || range[2])) {
-    let start = range[1] ? Number(range[1]) : stat.size - Number(range[2])
-    let end = range[1] && range[2] ? Number(range[2]) : stat.size - 1
+    let start = range[1] ? Number(range[1]) : size - Number(range[2])
+    let end = range[1] && range[2] ? Number(range[2]) : size - 1
     start = Math.max(0, start)
-    end = Math.min(end, stat.size - 1)
+    end = Math.min(end, size - 1)
     if (start > end) {
-      res.writeHead(416, { 'Content-Range': `bytes */${stat.size}` })
+      res.writeHead(416, { 'Content-Range': `bytes */${size}` })
       res.end()
       return
     }
-    res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${stat.size}`, 'Content-Length': end - start + 1 })
+    res.writeHead(206, { ...headers, 'Content-Range': `bytes ${start}-${end}/${size}`, 'Content-Length': end - start + 1 })
     if (req.method === 'HEAD') res.end()
-    else send(createReadStream(file, { start, end }), res)
+    else send(read(start, end), res)
     return
   }
   if (req.headers['if-none-match'] === etag) {
@@ -135,9 +140,9 @@ function sendFile(req: IncomingMessage, res: ServerResponse, file: string, cache
     res.end()
     return
   }
-  res.writeHead(200, { ...headers, 'Content-Length': stat.size })
+  res.writeHead(200, { ...headers, 'Content-Length': size })
   if (req.method === 'HEAD') res.end()
-  else send(createReadStream(file), res)
+  else send(read(0, size - 1), res)
 }
 
 /** A client that goes away or a disk error ends this answer, not the server. */
@@ -219,7 +224,7 @@ route('GET', '/api/state', async (req, res, _p, url) => {
   const state: State = {
     revision: data.revision(), reset: changed == null, items: rows.filter((r) => r.state === 'ok').map(media.item),
     gone: changed ? rows.filter((r) => r.state !== 'ok').map((r) => r.id) : [],
-    scanning: media.scanning(), folder: folderName(), free: bavail * bsize, faces: faces.revision(),
+    scanning: media.scanning(), folder: folderName(), free: bavail * bsize, faces: faces.revision(), vault: vault.status().set,
   }
   if (state.items.length < 50 || !/\bgzip\b/.test(String(req.headers['accept-encoding'] ?? ''))) return json(res, 200, state)
   const body = await zip(JSON.stringify(state))
@@ -344,6 +349,89 @@ route('GET', '/api/faces/:id/cover/:media', async (_req, res, [id, photo]) => {
   res.end(body)
 })
 
+// --- protected section -----------------------------------------------------------------------------
+
+const VAULT = 'dgallery_vault'
+const vaultOf = (req: IncomingMessage) => vault.opened(cookies(req)[VAULT], cookies(req)[SESSION])
+
+/** The cookie lives as long as the browser, the opening much less: see vault.ts. */
+function letIn(req: IncomingMessage, res: ServerResponse, key: Buffer) {
+  vault.close(cookies(req)[VAULT])
+  const token = vault.enter(key, cookies(req)[SESSION])
+  res.setHeader('Set-Cookie', `${VAULT}=${token}; Path=/api/vault; HttpOnly; SameSite=Strict${secure(req) ? '; Secure' : ''}`)
+  json(res, 200, { ok: true })
+}
+
+route('GET', '/api/vault', (_req, res) => json(res, 200, vault.status()))
+route('POST', '/api/vault/setup', async (req, res) => letIn(req, res, await vault.setUp((await readJson<{ pin?: unknown }>(req)).pin)))
+route('POST', '/api/vault/open', async (req, res) => {
+  const { pin, device, secret } = await readJson<{ pin?: unknown; device?: unknown; secret?: unknown }>(req)
+  letIn(req, res, device ? vault.masterWithDevice(device, secret) : await vault.masterWithPin(pin))
+})
+route('POST', '/api/vault/lock', (req, res) => {
+  vault.close(cookies(req)[VAULT])
+  res.setHeader('Set-Cookie', `${VAULT}=; Path=/api/vault; HttpOnly; SameSite=Strict; Max-Age=0`)
+  json(res, 200, { ok: true })
+})
+route('POST', '/api/vault/pin', async (req, res) => {
+  vaultOf(req)
+  const { current, pin } = await readJson<{ current?: unknown; pin?: unknown }>(req)
+  letIn(req, res, await vault.changePin(current, pin))
+})
+route('POST', '/api/vault/device', async (req, res) => {
+  const open = vaultOf(req)
+  const { name, secret } = await readJson<{ name?: unknown; secret?: unknown }>(req)
+  json(res, 200, { id: vault.addDevice(open, name, secret) })
+})
+route('POST', '/api/vault/device/remove', async (req, res) => {
+  vault.removeDevice((await readJson<{ id?: unknown }>(req)).id)
+  json(res, 200, { ok: true })
+})
+/** For who forgot the PIN too: it takes the password of the account, and everything inside is lost. */
+route('POST', '/api/vault/destroy', async (req, res, _p, _u, user) => {
+  const { password } = await readJson<{ password?: string }>(req)
+  accountCall(() => { accounts.confirmPassword(user.id, String(password ?? '')) })
+  vault.destroy()
+  json(res, 200, { revision: data.revision() })
+})
+route('GET', '/api/vault/items', (req, res) => json(res, 200, { items: vault.list(vaultOf(req)) }))
+
+/** [ids] of the library for "add", of the section for the others. */
+for (const [name, work] of Object.entries({ add: vault.add, restore: vault.restore, erase: vault.erase })) {
+  route('POST', `/api/vault/${name}`, async (req, res) => {
+    const { ids } = await readJson<{ ids?: unknown }>(req)
+    if (!Array.isArray(ids) || !ids.every(Number.isInteger)) throw new HttpError(400, 'Richiesta non valida')
+    await vault.during(cookies(req)[VAULT], cookies(req)[SESSION], (open) => work(open, ids.map((id: number) => Math.abs(id))))
+    json(res, 200, { revision: data.revision() })
+  })
+}
+
+route('POST', '/api/vault/upload', async (req, res, _p, url) => {
+  const q = url.searchParams
+  const hash = q.get('hash')
+  if (hash != null && !media.isHash(hash)) throw new HttpError(400, 'Richiesta non valida')
+  const about = { name: q.get('name') ?? '', album: q.get('album') ?? '', date: whole(q.get('date')), modified: whole(q.get('modified')), hash, size: whole(q.get('size')) }
+  json(res, 200, await vault.during(cookies(req)[VAULT], cookies(req)[SESSION], (open) => vault.receive(open, req, about)))
+})
+
+// Nothing of this section stays in the browser.
+for (const [name, kind] of [['thumb', 'mini'], ['preview', 'vista']] as const) {
+  route('GET', `/api/vault/:id/${name}`, (req, res, [id]) => {
+    const open = vaultOf(req)
+    const body = vault.image(open, Number(id), kind) ?? vault.image(open, Number(id), 'mini')
+    if (!body) throw new HttpError(404, 'Miniatura non disponibile')
+    res.writeHead(200, { 'Content-Type': body.toString('latin1', 8, 12) === 'WEBP' ? 'image/webp' : 'image/jpeg', 'Content-Length': body.length, 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' })
+    res.end(body)
+  })
+}
+
+route('GET', '/api/vault/:id/file', (req, res, [id], url) => {
+  const file = vault.original(vaultOf(req), Number(id))
+  if (!file) throw new HttpError(404, 'Elemento non trovato')
+  if (url.searchParams.has('download')) res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`)
+  sendBytes(req, res, { size: file.size, etag: `"${file.hash}"`, read: file.read }, 'no-store', file.mime)
+})
+
 /** The name of the account folder as the user sees it on the server (shown in the options). */
 const folderName = () => join(process.env.MEDIA_HOST_DIR ?? data.mediaDir, basename(data.root())).replaceAll('\\', '/')
 
@@ -409,6 +497,7 @@ async function scanAll() {
     await data.withUser(user, media.scan).catch((e) => console.error(`Scansione di ${user.username} non riuscita`, e))
   }
 }
+for (const user of accounts.users()) data.withUser(user, media.sweep)
 void scanAll()
 setInterval(scanAll, 60 * 60 * 1000)
 

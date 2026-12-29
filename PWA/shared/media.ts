@@ -42,6 +42,8 @@ export type State = {
   free: number
   /** Changes when the people and the animals do: ask for GET /api/faces again. */
   faces: string
+  /** The account has a protected section (server/src/vault.ts). */
+  vault: boolean
 }
 
 /** Left, top, width and height, from 0 to 1 of the upright photo. */

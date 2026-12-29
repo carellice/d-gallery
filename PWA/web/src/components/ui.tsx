@@ -290,8 +290,8 @@ export function Toast({ text, bottom }: { text: string | null; bottom: number })
 }
 
 /** Text field: golden border on focus; with [icon] it is a search field and the X empties it. */
-export function Field({ value, onChange, placeholder, type = 'text', autoComplete = 'off', icon, autoFocus, onDone }: {
-  value: string; onChange: (v: string) => void; placeholder: string; type?: string; autoComplete?: string; icon?: IconName; autoFocus?: boolean; onDone?: () => void
+export function Field({ value, onChange, placeholder, type = 'text', autoComplete = 'off', icon, autoFocus, numeric, onDone }: {
+  value: string; onChange: (v: string) => void; placeholder: string; type?: string; autoComplete?: string; icon?: IconName; autoFocus?: boolean; numeric?: boolean; onDone?: () => void
 }) {
   return (
     <div className="field">
@@ -307,6 +307,7 @@ export function Field({ value, onChange, placeholder, type = 'text', autoComplet
         placeholder={placeholder}
         aria-label={placeholder}
         type={type}
+        inputMode={numeric ? 'numeric' : undefined}
         autoFocus={autoFocus}
         autoComplete={autoComplete}
         autoCapitalize="none"

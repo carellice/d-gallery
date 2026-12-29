@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { dayLabel, daysLeft, count, duration, type Item } from '../../../shared/media.ts'
-import { getStore, navigate, SCREENSHOTS, set, setColumns, thumbUrl, timeline, toggleSelect, TRASH, useStore, type Page, type Route } from '../lib/store.ts'
+import { getStore, navigate, SCREENSHOTS, set, setColumns, thumbUrl, timeline, toggleSelect, TRASH, useStore, VAULT, type Page, type Route } from '../lib/store.ts'
 import { pickFiles } from '../lib/upload.ts'
 import { Appear, Chip, Gap, GoldButton, gold, Headline, Icon, Pill, Tool, type IconName } from '../components/ui.tsx'
 
@@ -271,10 +271,12 @@ function Empty({ route, bottom }: { route: Route; bottom: number }) {
   const favorites = route.tab === 2
   const bin = route.folder === TRASH
   const screenshots = route.folder === SCREENSHOTS
+  const vault = route.folder === VAULT
   const [icon, title, word, text]: [IconName, string, string, string] = filtered ? ['photo_library', 'Nessun elemento', 'elemento', '']
     : favorites ? ['favorite_border', 'Le tue preferite', 'preferite', 'Tocca il cuore nel visore per ritrovarle qui.']
       : bin ? ['delete_outline', 'Il cestino è vuoto', 'vuoto', 'Quello che elimini resta qui per 30 giorni.']
         : screenshots ? ['screenshot', 'Nessuno screenshot', 'screenshot', 'Le schermate catturate finiscono qui da sole, fuori dalla galleria.']
+          : vault ? ['lock', 'Niente da nascondere', 'nascondere', 'Carica qui foto e video, oppure selezionali in galleria e tocca Proteggi.']
           : ['photo_library', 'Ancora nessuna foto', 'foto', 'Attiva il backup nell’app Android D Gallery, da Opzioni, oppure carica qui foto e video.']
   return (
     <div className="fill scroll column" style={{ alignItems: 'center', justifyContent: 'safe center', padding: `24px 24px ${bottom}px`, textAlign: 'center' }}>

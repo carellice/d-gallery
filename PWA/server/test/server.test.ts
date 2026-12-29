@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn, execFileSync, type ChildProcess } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -383,6 +383,135 @@ test('persone e animali: gruppi, nomi e ritratti uguali per tutti i dispositivi'
   assert.deepEqual((await list()).subjects.length, 2)
   await post(c, '/api/faces/clear', {})
   assert.deepEqual((await list('?phone')).looked, [])
+})
+
+test('sezione protetta: senza PIN non si legge niente, né dal server né dal disco', async () => {
+  const c = await join_('segreto')
+  const other = { ...c } // another browser, same account
+  const call = async (who: Client, path: string, body: unknown = {}) => {
+    const r = await fetch(`${base}/api/vault${path}`, { method: 'POST', headers: { cookie: who.cookie }, body: Buffer.isBuffer(body) ? new Uint8Array(body) : JSON.stringify(body) })
+    const set = r.headers.get('set-cookie')
+    if (set) who.cookie = `${who.cookie.split('; ')[0]}; ${set.split(';')[0]}`
+    return { status: r.status, body: await r.json() as any, cookie: set }
+  }
+  const items = async (who: Client) => { const r = await get(who, '/api/vault/items'); return { status: r.status, items: r.ok ? (await r.json() as { items: Item[] }).items : [] } }
+  const root = join(media, 'segreto')
+  const one = await sharp({ create: { width: 640, height: 480, channels: 3, background: '#000', noise: { type: 'gaussian', mean: 128, sigma: 30 } } }).jpeg().toBuffer()
+  const { id } = (await upload(c, one, { hash: sha(one), name: 'mare.jpg', album: 'Camera', date: '1700000000000', favorite: '1' })).body
+  mkdirSync(join(root, 'Copie'))
+  writeFileSync(join(root, 'Copie', 'copia.jpg'), one) // the same photo, twice
+  await post(c, '/api/scan', {})
+  await settle(c)
+  const vector = Buffer.from(new Float32Array(128).fill(1).buffer).toString('base64')
+  await post(c, '/api/faces', { photos: [{ id, faces: [{ animal: false, name: 'Ada', box: [0, 0, 1, 1], vector }] }] })
+  const before = (await state(c)).items.find((i) => i.id === id)!
+
+  assert.equal((await call(c, '/open', { pin: '271828' })).status, 404)
+  for (const pin of ['12345', '111111', '345678', '876543', 'abcdef', '']) assert.equal((await call(c, '/setup', { pin })).status, 400, pin)
+  const made = await call(c, '/setup', { pin: '271828' })
+  assert.match(made.cookie!, /Path=\/api\/vault; HttpOnly; SameSite=Strict/)
+  assert.equal((await call(c, '/setup', { pin: '314159' })).status, 409)
+
+  // In: the photo and its copy leave the library, the folder, the thumbnails and the faces.
+  const { revision } = await state(c)
+  assert.equal((await call(c, '/add', { ids: [id] })).status, 200)
+  const after = await state(c, revision)
+  assert.equal(after.gone.length, 2)
+  assert.deepEqual((await state(c)).items, [])
+  assert.ok(!existsSync(join(root, 'Camera/mare.jpg')) && !existsSync(join(root, 'Copie/copia.jpg')))
+  assert.equal((await get(c, `/api/media/${id}/thumb`)).status, 404)
+  assert.equal((await get(c, `/api/media/${id}/file`)).status, 404)
+  assert.deepEqual((await (await get(c, '/api/faces')).json() as Faces).subjects, [])
+  const files = readdirSync(work, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name))
+  const jpeg = one.subarray(-900, -800)
+  assert.deepEqual(files.filter((f) => [jpeg, 'mare.jpg'].some((b) => readFileSync(f).includes(b))), [], 'né la foto né il nome sul disco')
+  // No phone sends it back, and nobody finds it by uploading it.
+  assert.deepEqual((await post(c, '/api/check', { hashes: [sha(one)] })).body[sha(one)], { state: 'erased', protected: true })
+  assert.equal((await upload(c, one, { hash: sha(one), name: 'mare.jpg' })).body.protected, true)
+  assert.deepEqual((await state(c)).items, [])
+
+  const [kept] = (await items(c)).items
+  const { look, quality, ...rest } = before
+  assert.deepEqual({ ...kept, look, quality }, { ...rest, id: kept.id, look, quality })
+  assert.ok(kept.id < 0)
+  const at = (kind: string) => `/api/vault/${-kept.id}/${kind}`
+  for (const kind of ['thumb', 'preview', 'file']) {
+    const r = await get(c, at(kind))
+    assert.equal(r.status, 200)
+    assert.equal(r.headers.get('cache-control'), 'no-store')
+    if (kind === 'file') assert.deepEqual(Buffer.from(await r.arrayBuffer()), one)
+    // Same account, but it never gave the PIN.
+    assert.equal((await get(other, at(kind))).status, 423)
+  }
+  for (const [range, from, to] of [['bytes=5-20', 5, 21], ['bytes=16-31', 16, 32], ['bytes=33-', 33, one.length], ['bytes=-7', one.length - 7, one.length]] as const) {
+    const r = await fetch(base + at('file'), { headers: { cookie: c.cookie, range } })
+    assert.equal(r.status, 206)
+    assert.deepEqual(Buffer.from(await r.arrayBuffer()), one.subarray(from, to), range)
+  }
+  assert.equal((await items(other)).status, 423)
+  for (const path of ['/add', '/restore', '/erase', '/upload?name=a.jpg', '/device', '/pin']) assert.equal((await call(other, path, { ids: [id] })).status, 423, path)
+  // The token of this browser is worth nothing with the login of another one, even of the same person.
+  const again = await fetch(`${base}/api/login`, { method: 'POST', body: JSON.stringify({ username: 'segreto', password: 'segreta' }) })
+  assert.equal((await items({ ...c, cookie: `${again.headers.get('set-cookie')!.split(';')[0]}; ${c.cookie.split('; ')[1]}` })).status, 423)
+
+  // A video straight in.
+  const film = join(work, 'segreto.mp4')
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=s=160x120:d=2', '-pix_fmt', 'yuv420p', film])
+  const video = readFileSync(film)
+  rmSync(film)
+  assert.deepEqual((await call(c, `/upload?name=film.mp4&album=Mare&size=${video.length}&modified=1600000000000`, video)).body, { state: 'ok', hash: sha(video) })
+  const clip = (await items(c)).items.find((i) => i.video)!
+  assert.deepEqual([clip.name, clip.album, clip.width, clip.duration, clip.date], ['film.mp4', 'Mare', 160, 2000, 1600000000000])
+  assert.equal((await get(c, `/api/vault/${-clip.id}/thumb`)).status, 200)
+  assert.deepEqual((await state(c)).items, [])
+  assert.equal((await post(c, '/api/check', { hashes: [sha(video)] })).body[sha(video)].protected, true)
+  assert.deepEqual(readdirSync(join(root, '.caricamenti')), [])
+
+  // A device with its own secret; then a new PIN sends everybody out.
+  const secret = randomBytes(32).toString('base64')
+  const device = (await call(c, '/device', { name: 'Telefono', secret })).body.id
+  assert.equal((await call(other, '/open', { device, secret: randomBytes(32).toString('base64') })).status, 403)
+  assert.equal((await call(other, '/open', { device, secret })).status, 200)
+  assert.equal((await items(other)).items.length, 2)
+  assert.equal((await call(c, '/pin', { current: '000001', pin: '314159' })).status, 403)
+  assert.equal((await call(c, '/pin', { current: '271828', pin: '314159' })).status, 200)
+  assert.equal((await items(other)).status, 423)
+  assert.equal((await items(c)).items.length, 2)
+  await call(c, '/lock')
+  assert.equal((await items(c)).status, 423)
+
+  // Everything is still there after a restart, and still closed.
+  await stop()
+  await start()
+  assert.equal((await items(c)).status, 423)
+  const tries = [] // many at once don't get around the limit
+  for (const r of await Promise.all(Array.from({ length: 9 }, () => call({ ...other }, '/open', { pin: '271828' })))) tries.push(r.status)
+  assert.deepEqual(tries.sort(), [403, 403, 403, 403, 403, 429, 429, 429, 429])
+  const late = await call(c, '/open', { pin: '314159' })
+  assert.equal(late.status, 429, 'anche il PIN giusto aspetta')
+  assert.ok(late.body.wait > 20)
+  await call(c, '/open', { device, secret })
+  assert.equal((await items(c)).items.length, 2)
+
+  // Out: the photo is the one of before, in its album.
+  assert.equal((await call(c, '/restore', { ids: [kept.id] })).status, 200)
+  assert.deepEqual(readFileSync(join(root, 'Camera/mare.jpg')), one)
+  await settle(c)
+  const [back] = (await state(c)).items
+  assert.deepEqual({ ...back, id: 0 }, { ...before, id: 0 })
+  assert.equal((await post(c, '/api/check', { hashes: [sha(one)] })).body[sha(one)].state, 'ok')
+  assert.equal((await call(c, '/erase', { ids: [clip.id] })).status, 200)
+  assert.deepEqual((await items(c)).items, [])
+  assert.deepEqual(readdirSync(join(root, '.protetti')), [])
+  assert.equal((await post(c, '/api/check', { hashes: [sha(video)] })).body[sha(video)].state, 'erased')
+
+  // Without PIN and device the password of the account closes the section for good.
+  await call(c, '/add', { ids: [back.id] })
+  assert.equal((await call(other, '/destroy', { password: 'sbagliata' })).status, 400)
+  assert.equal((await call(other, '/destroy', { password: 'segreta' })).status, 200)
+  assert.deepEqual(await (await get(c, '/api/vault')).json(), { set: false, devices: [] })
+  assert.equal((await items(c)).status, 423)
+  assert.ok(!existsSync(join(root, '.protetti')))
 })
 
 test('una libreria di una versione precedente si aggiorna da sola', async () => {

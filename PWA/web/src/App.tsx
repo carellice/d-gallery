@@ -11,6 +11,7 @@ import { Viewer } from './screens/Viewer.tsx'
 import { Options } from './screens/Options.tsx'
 import { Slides } from './screens/Slides.tsx'
 import { Guide } from './screens/Guide.tsx'
+import { ProtectedOptions, Protecting } from './screens/Protected.tsx'
 import { Login } from './screens/Login.tsx'
 
 registerServiceWorker(() => getStore().version)
@@ -105,6 +106,8 @@ function Main() {
         )}
       </Dialog>
       <Dialog open={naming != null} close={() => set({ naming: null })} label="Nome">{lastNaming.current && <NameForm key={lastNaming.current.id} person={lastNaming.current} />}</Dialog>
+      <ProtectedOptions />
+      <Protecting />
       <Toast text={toast} bottom={104} />
     </div>
   )

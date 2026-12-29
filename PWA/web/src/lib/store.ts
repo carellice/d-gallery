@@ -8,7 +8,7 @@ import { monthLabel, dayKey, dayLabel, similar, type Faces, type Item, type Stat
 
 export type Route = { tab: number; folder: string | null }
 /** Pages of the Album tab that are not a folder: the slash keeps them apart from a folder with the same name. */
-export const TRASH = '/cestino', SCREENSHOTS = '/screenshot', PLACES = '/luoghi', CLEANUP = '/pulizia'
+export const TRASH = '/cestino', SCREENSHOTS = '/screenshot', PLACES = '/luoghi', CLEANUP = '/pulizia', VAULT = '/protetta'
 /** One place, one person: the name or the id follows. */
 const PLACE = `${PLACES}/`, PERSON = '/persona/'
 export const NO_ALBUM = 'Senza album'
@@ -30,6 +30,12 @@ type Store = {
   albums: Album[]
   places: Album[]
   people: Person[]
+  /** The account has a protected section; what is in it, only while it is open (vault.ts). */
+  protection: boolean
+  vault: Item[] | null
+  vaultOptions: boolean
+  /** Photos waiting for the PIN to go in there. */
+  protecting: Item[] | null
   loaded: boolean
   offline: boolean
   scanning: boolean
@@ -66,7 +72,7 @@ export function write(key: string, value: string) {
 }
 
 let store: Store = {
-  session: undefined, invite: false, version: '', library: [], all: [], screenshots: [], trash: [], albums: [], places: [], people: [], loaded: false, offline: false, scanning: false,
+  session: undefined, invite: false, version: '', library: [], all: [], screenshots: [], trash: [], albums: [], places: [], people: [], protection: false, vault: null, vaultOptions: false, protecting: null, loaded: false, offline: false, scanning: false,
   folder: '', free: 0, route: { tab: 0, folder: null }, filter: 0, query: '', searching: false,
   columns: Math.min(6, Math.max(2, Number(read('columns') ?? 3) || 3)), selection: new Set(), viewer: null, closing: false, slides: null,
   options: false, confirm: null, naming: null, intro: read('introSeen') == null, uploading: null, toast: null, update: null,
@@ -108,6 +114,7 @@ export function albumsOf(all: Item[]): Album[] {
 export function itemsOf(s: Store, { tab, folder }: Route): Item[] {
   if (folder === TRASH) return s.trash
   if (folder === SCREENSHOTS) return s.screenshots
+  if (folder === VAULT) return s.vault ?? NOTHING
   if (folder?.startsWith(PLACE)) return s.places.find((a) => a.name === folder.slice(PLACE.length))?.items ?? NOTHING
   if (folder?.startsWith(PERSON)) return personOf(s, folder)?.items ?? NOTHING
   if (folder != null) return s.albums.find((a) => a.name === folder)?.items ?? NOTHING
@@ -122,7 +129,7 @@ export const personFolder = (id: number) => PERSON + id
 export function titleOf(s: Store, folder: string): string {
   if (folder.startsWith(PLACE)) return folder.slice(PLACE.length)
   if (folder.startsWith(PERSON)) return personOf(s, folder)?.name || 'Senza nome'
-  return { [TRASH]: 'Cestino', [SCREENSHOTS]: 'Screenshot', [PLACES]: 'Luoghi', [CLEANUP]: 'Pulizia' }[folder] ?? folder
+  return { [TRASH]: 'Cestino', [SCREENSHOTS]: 'Screenshot', [PLACES]: 'Luoghi', [CLEANUP]: 'Pulizia', [VAULT]: 'Protetta' }[folder] ?? folder
 }
 
 /** The places, the fullest first. */
@@ -176,12 +183,13 @@ function rebuild(extra: Partial<Store> = {}) {
   const { viewer, selection } = store
   // The open viewer keeps its list: what left the library leaves it too, the rest is the fresh copy.
   const wasTrash = viewer?.items[0]?.trashedAt
-  const left = viewer?.items.map((i) => items.get(i.id)).filter((i): i is Item => i != null && Boolean(i.trashedAt) === Boolean(wasTrash))
+  const inVault = viewer != null && viewer.items[0]?.id < 0 // it has its own: vault.ts
+  const left = inVault ? viewer.items : viewer?.items.map((i) => items.get(i.id)).filter((i): i is Item => i != null && Boolean(i.trashedAt) === Boolean(wasTrash))
   const same = left?.findIndex((i) => i.id === viewer!.items[viewer!.index].id) ?? -1
   set({
     library, all, screenshots: library.filter((i) => i.screenshot), trash, albums: albumsOf(all), places: placesOf(all), people: peopleOf(), loaded: true,
     viewer: viewer && left?.length ? { items: left, index: same >= 0 ? same : Math.min(viewer.index, left.length - 1) } : null,
-    selection: selection.size ? new Set([...selection].filter((id) => items.has(id))) : selection,
+    selection: selection.size ? new Set([...selection].filter((id) => id < 0 || items.has(id))) : selection,
     ...extra,
   })
 }
@@ -222,11 +230,13 @@ export function refresh(): Promise<void> {
       again = false
       try {
         const state = await api<State>(`/api/state${revision ? `?since=${revision}` : ''}`)
-        const base = { offline: false, scanning: state.scanning, folder: state.folder, free: state.free }
+        const base = { offline: false, scanning: state.scanning, folder: state.folder, free: state.free, protection: state.vault }
         const changed = state.reset || state.items.length > 0 || state.gone.length > 0
-        if (state.reset) items = new Map()
+        const before = items
+        items = new Map(state.reset ? [] : before)
         for (const i of state.items) items.set(i.id, i)
         for (const id of state.gone) items.delete(id)
+        void evict([...before.values()].filter((i) => !items.has(i.id)))
         revision = state.revision
         if (changed || !store.loaded) {
           rebuild(base)
@@ -246,13 +256,22 @@ export function refresh(): Promise<void> {
   return refreshing
 }
 
+/** Photos no longer in the library, deleted or protected: the browser had their pictures, and would show them without asking. */
+async function evict(gone: Item[]) {
+  for (const i of gone) for (const url of [thumbUrl(i), previewUrl(i), previewUrl(i, true), fileUrl(i)]) {
+    const kept = await fetch(url, { cache: 'only-if-cached', mode: 'same-origin' }).catch(() => null)
+    // The server has nothing there any more: its answer takes the place of the picture. A video is kept in pieces, and doesn't tell.
+    if (kept?.ok || (i.video && url === fileUrl(i))) await fetch(url, { cache: 'reload' }).catch(() => null)
+  }
+}
+
 /** Logged in, or out: nothing of the previous account stays in memory. */
 export function setSession(username: string | null) {
   items = new Map()
   subjects = []
   revision = facesRevision = ''
   if (username) write('user', username)
-  set({ session: username ? { username } : null, library: [], all: [], screenshots: [], trash: [], albums: [], places: [], people: [], naming: null, loaded: false, viewer: null, closing: false, slides: null, options: false, selection: new Set(), route: { tab: 0, folder: null }, searching: false, query: '', filter: 0 })
+  set({ session: username ? { username } : null, library: [], all: [], screenshots: [], trash: [], albums: [], places: [], people: [], protection: false, vault: null, vaultOptions: false, protecting: null, naming: null, loaded: false, viewer: null, closing: false, slides: null, options: false, selection: new Set(), route: { tab: 0, folder: null }, searching: false, query: '', filter: 0 })
 }
 
 /** The browser keeps no copy of the library after the user logs out. */
@@ -267,12 +286,14 @@ export function navigate(route: Route) {
 }
 
 export const canGoBack = (s: Store) =>
-  s.confirm != null || s.naming != null || s.options || s.slides != null || (s.viewer != null && !s.closing) || s.selection.size > 0 || s.searching || s.route.folder != null || s.route.tab !== 0
+  s.confirm != null || s.naming != null || s.protecting != null || s.vaultOptions || s.options || s.slides != null || (s.viewer != null && !s.closing) || s.selection.size > 0 || s.searching || s.route.folder != null || s.route.tab !== 0
 
 export function back() {
   const s = store
   if (s.confirm) set({ confirm: null })
   else if (s.naming) set({ naming: null })
+  else if (s.protecting) set({ protecting: null })
+  else if (s.vaultOptions) set({ vaultOptions: false })
   else if (s.options) set({ options: false })
   else if (s.slides) {
     // The player closes its own panels first (galleryBack in slides/js/ui.js).
@@ -336,7 +357,7 @@ export function toggleSelect(id: number) {
   set({ selection })
 }
 
-export const selected = () => [...store.library, ...store.trash].filter((i) => store.selection.has(i.id))
+export const selected = () => [...store.library, ...store.trash, ...store.vault ?? []].filter((i) => store.selection.has(i.id))
 
 /** Shows the result at once, then the server confirms it or the library goes back to what the server has. */
 async function change(path: string, list: Item[], patch: (i: Item) => Item | null, done: string, body: object = {}) {
@@ -437,16 +458,18 @@ export function timeline(source: Item[], favorites: boolean, query: string, kind
 // --- addresses ---------------------------------------------------------------------------------------
 
 const v = (i: Item) => i.hash.slice(0, 12)
-export const thumbUrl = (i: Item) => `/api/media/${i.id}/thumb?v=${v(i)}`
+/** The ids of the protected section are negative. */
+const addressOf = (i: Item) => (i.id < 0 ? `/api/vault/${-i.id}` : `/api/media/${i.id}`)
+export const thumbUrl = (i: Item) => `${addressOf(i)}/thumb?v=${v(i)}`
 export const portraitUrl = (p: Person) => `/api/faces/${p.id}/cover/${p.cover}`
-export const fileUrl = (i: Item) => `/api/media/${i.id}/file?v=${v(i)}`
+export const fileUrl = (i: Item) => `${addressOf(i)}/file?v=${v(i)}`
 /** Screen sized. An animated GIF only moves in the original. */
-export const previewUrl = (i: Item, large = false) => (i.mime === 'image/gif' ? fileUrl(i) : `/api/media/${i.id}/preview?v=${v(i)}${large ? '&large=1' : ''}`)
+export const previewUrl = (i: Item, large = false) => (i.mime === 'image/gif' ? fileUrl(i) : `${addressOf(i)}/preview?v=${v(i)}${large ? '&large=1' : ''}`)
 
 export function download(list: Item[]) {
   list.forEach((i, n) => setTimeout(() => {
     const a = document.createElement('a')
-    a.href = `/api/media/${i.id}/file?download&v=${v(i)}`
+    a.href = `${addressOf(i)}/file?download&v=${v(i)}`
     a.download = i.name
     a.click()
   }, n * 400)) // one at a time, or the browser keeps only the last

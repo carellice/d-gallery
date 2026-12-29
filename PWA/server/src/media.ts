@@ -27,7 +27,7 @@ export const types: Record<string, string> = {
   '.mkv': 'video/x-matroska', '.webm': 'video/webm', '.avi': 'video/x-msvideo', '.mpg': 'video/mpeg', '.mpeg': 'video/mpeg',
   '.mts': 'video/mp2t', '.m2ts': 'video/mp2t', '.wmv': 'video/x-ms-wmv',
 }
-const typeOf = (path: string) => types[extname(path).toLowerCase()]
+export const typeOf = (path: string) => types[extname(path).toLowerCase()]
 
 export class MediaError extends Error {
   status: number
@@ -138,7 +138,7 @@ export function readExif(exif: Buffer | undefined): Exif {
   return out
 }
 
-type Facts = { width: number; height: number; duration: number; date: number | null; spot: Spot | null }
+export type Facts = { width: number; height: number; duration: number; date: number | null; spot: Spot | null }
 
 async function probe(file: string): Promise<Facts> {
   const { stdout } = await run('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', '-i', file], { maxBuffer: 16 * 1024 * 1024 })
@@ -169,6 +169,27 @@ async function facts(file: string, video: boolean): Promise<Facts> {
 
 // --- thumbnails and previews ---------------------------------------------------------------------
 
+/** What is known of a file that is not in the library. */
+export async function about(file: string, video: boolean) {
+  const { spot, ...found } = await facts(file, video).catch(() => ({ width: 0, height: 0, duration: 0, date: null, spot: null }))
+  return { width: found.width, height: found.height, duration: found.duration, date: found.date, place: spot ? placeAt(...spot) : '' }
+}
+
+type Shape = { video: boolean; width: number; height: number; duration: number }
+
+/** The small picture of the grid. Its short side fills the largest tile; a panorama doesn't grow without limit. */
+export const tile = (file: string, { video, width, height, duration }: Shape): Promise<Buffer> => heavy(async () => {
+  const panorama = Math.max(width, height) > 3 * Math.min(width, height)
+  const side = panorama ? 1440 : 480
+  return (await picture(file, video, duration)).resize({ width: side, height: side, fit: panorama ? 'inside' : 'outside', withoutEnlargement: true }).webp({ quality: 76 }).toBuffer()
+})
+
+/** A JPEG as large as the screen: light on the way out of home, and readable by every browser (HEIC is not). */
+export const view = (file: string, { video, duration }: Shape, side: number): Promise<Buffer> => heavy(async () =>
+  (await picture(file, video, duration)).resize({ width: side, height: side, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 84, mozjpeg: false }).toBuffer())
+
+const shapeOf = (row: data.Row): Shape => ({ ...row, video: row.video === 1 })
+
 /** The upright picture: with sharp, with the HEIC decoder, or a frame taken by ffmpeg. */
 async function picture(file: string, video: boolean, length = 0): Promise<Sharp> {
   if (!video) {
@@ -198,16 +219,10 @@ export async function thumb(row: data.Row): Promise<string | null> {
     if (!job) {
       const file = fileOf(row)
       if (!file) return null
-      job = heavy(async () => {
-        // The short side fills the largest tile of the grid; a panorama doesn't grow without limit.
-        const panorama = Math.max(row.width, row.height) > 3 * Math.min(row.width, row.height)
-        const side = panorama ? 1440 : 480
-        const bytes = await picture(file, row.video === 1, row.duration)
-          .then((p) => p.resize({ width: side, height: side, fit: panorama ? 'inside' : 'outside', withoutEnlargement: true }).webp({ quality: 76 }).toBuffer())
-          .catch((e: Error) => {
-            console.error(`Miniatura di ${row.path} non riuscita:`, e.message.split('\n')[0])
-            return Buffer.alloc(0)
-          })
+      job = tile(file, shapeOf(row)).catch((e: Error) => {
+        console.error(`Miniatura di ${row.path} non riuscita:`, e.message.split('\n')[0])
+        return Buffer.alloc(0)
+      }).then((bytes) => {
         writeFileSync(`${target}.part`, bytes)
         renameSync(`${target}.part`, target)
       }).finally(() => making.delete(target))
@@ -215,16 +230,13 @@ export async function thumb(row: data.Row): Promise<string | null> {
     }
     await job
   }
-  return statSync(target).size > 0 ? target : null
+  return existsSync(target) && statSync(target).size > 0 ? target : null
 }
 
-/** A JPEG as large as the screen: light on the way out of home, and readable by every browser (HEIC is not). */
 export async function preview(row: data.Row, side: number): Promise<Buffer | null> {
   const file = fileOf(row)
   if (!file) return null
-  return heavy(async () => (await picture(file, row.video === 1, row.duration))
-    .resize({ width: side, height: side, fit: 'inside', withoutEnlargement: true }).jpeg({ quality: 84, mozjpeg: false }).toBuffer())
-    .catch(() => null)
+  return view(file, shapeOf(row), side).catch(() => null)
 }
 
 /** The face of a person or an animal, cut out of [row]. */
@@ -282,11 +294,14 @@ export function safeName(raw: string): string {
   return clean.length <= 150 ? clean : clean.slice(0, 150 - ext.length).trimEnd() + ext
 }
 
-const partsDir = () => join(data.root(), '.caricamenti')
+export const partsDir = () => join(data.root(), '.caricamenti')
+/** How the name of a file on its way to the protected section begins. */
+export const SECRET = 'protetta-'
 const partOf = (hash: string) => join(partsDir(), `${hash}.part`)
 export const isHash = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{64}$/.test(v)
 
-export type Check = { state: 'ok' | 'trashed' | 'erased' | 'new'; id?: number; offset?: number }
+/** [protected]: it is in the protected section. The apps that don't know it leave it alone like an erased one. */
+export type Check = { state: 'ok' | 'trashed' | 'erased' | 'new'; id?: number; offset?: number; protected?: true }
 
 /**
  * What the server has of a photo of the phone. "ok" is a promise: the file is on the disk now, whole.
@@ -301,6 +316,7 @@ export async function check(hash: string): Promise<Check> {
   }
   const trashed = rows.find((r) => r.state === 'ok' && r.trashedAt)
   if (trashed) return { state: 'trashed', id: trashed.id }
+  if (rows.some((r) => r.state === 'protected')) return { state: 'erased', protected: true }
   if (rows.some((r) => r.state === 'erased')) return { state: 'erased' }
   const part = await stat(partOf(hash)).catch(() => null)
   return { state: 'new', offset: part?.size ?? 0 }
@@ -318,7 +334,7 @@ const unplugged = () => data.hasFiles() && !readdirSync(data.root()).some((name)
 
 const receiving = new Map<string, { stop: () => void; ended: Promise<unknown> }>()
 
-function sync(path: string, flags: string) {
+export function sync(path: string, flags: string) {
   const fd = openSync(path, flags)
   try {
     fsyncSync(fd)
@@ -330,8 +346,9 @@ function sync(path: string, flags: string) {
 /**
  * Receives a file into the account folder, "<album>/<name>". With a hash an interrupted upload goes on
  * from [offset], and the file is accepted only if its bytes, read back from the disk, are the same.
+ * What is in the protected section enters only when it comes from there ([out]).
  */
-export async function upload(body: Readable, u: Upload): Promise<Check> {
+export async function upload(body: Readable, u: Upload, out = false): Promise<Check> {
   const name = safeName(u.name)
   if (!name || !typeOf(name)) throw new MediaError(415, 'Formato non supportato')
   if (unplugged()) throw new MediaError(503, 'Il disco delle foto non è collegato al server')
@@ -339,6 +356,7 @@ export async function upload(body: Readable, u: Upload): Promise<Check> {
   const { bavail, bsize } = await statfs(data.root())
   if ((u.size ?? 0) - u.offset > bavail * bsize - 200 * 1024 * 1024) throw new MediaError(507, 'Spazio esaurito sul server')
 
+  if (out) rmSync(partOf(u.hash!), { force: true })
   const part = u.hash ? partOf(u.hash) : join(partsDir(), `${randomBytes(12).toString('hex')}.part`)
   // The same file again (the phone lost the connection and is back): the old request must let go first.
   const before = receiving.get(part)
@@ -368,6 +386,7 @@ export async function upload(body: Readable, u: Upload): Promise<Check> {
     if (u.hash && hash !== u.hash) throw new MediaError(422, 'File arrivato danneggiato, riprova')
     const known = await check(hash)
     if (known.state === 'ok') return known
+    if (known.protected && !out) return known
     if (known.state === 'trashed' && known.id) {
       // Whoever sends it again wants it back.
       data.update([known.id], { trashedAt: 0 })
@@ -415,6 +434,30 @@ export function erase(ids: number[]) {
     data.update([id], { state: 'erased', path: null, trashedAt: 0, favorite: 0, place: '', look: '', quality: 0 })
     faces.forget([id])
   }
+}
+
+/** The photo went into the protected section: its files, wherever they are, and what was known of it go away from here. */
+export async function hide(hash: string) {
+  const rows = data.byHash(hash)
+  // It came straight there: a phone that has it must not send it here.
+  if (!rows.length) data.update([data.insert({ hash, path: null, size: 0, mtime: 0, video: 0, date: 0, width: 0, height: 0, duration: 0, favorite: 0 })], { state: 'protected' })
+  for (const row of rows) {
+    const file = row.path && join(data.root(), row.path)
+    // Changed by hand since the last scan: it is another photo, the scan will tell.
+    if (file && existsSync(file)) {
+      if (await sha256(file) !== hash) continue
+      rmSync(file)
+    }
+    await making.get(thumbFile(row.id))?.catch(() => null)
+    rmSync(thumbFile(row.id), { force: true })
+    data.update([row.id], { state: 'protected', path: null, size: 0, mtime: 0, date: 0, width: 0, height: 0, duration: 0, trashedAt: 0, favorite: 0, place: '', look: '', quality: 0, screenshot: 0 })
+    faces.forget([row.id])
+  }
+}
+
+/** Files on their way to the protected section when the server stopped: they are in clear, nobody resumes them. */
+export function sweep() {
+  for (const f of existsSync(partsDir()) ? readdirSync(partsDir()) : []) if (f.startsWith(SECRET)) rmSync(join(partsDir(), f), { force: true })
 }
 
 function purge() {

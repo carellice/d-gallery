@@ -74,6 +74,12 @@ export function login(username: string, password: string): User | null {
   return { id: Number(row.id), username: row.username }
 }
 
+export function confirmPassword(userId: number, password: string) {
+  const row = userRow(userId)
+  if (!row || !passwordMatches(password, row.hash)) throw new AccountError('La password non è corretta.')
+  return row
+}
+
 export function changePassword(userId: number, current: string, password: string) {
   const row = userRow(userId)
   if (!row || !passwordMatches(current, row.hash)) throw new AccountError('La password attuale non è corretta.')
@@ -83,16 +89,16 @@ export function changePassword(userId: number, current: string, password: string
 
 /**
  * Removes the account. Its photos stay on the server, in a folder with another name: whoever later
- * takes the same username must not find them.
+ * takes the same username must not find them. Those of the protected section go away: their key was in the account.
  */
 export function deleteAccount(userId: number, password: string) {
-  const row = userRow(userId)
-  if (!row || !passwordMatches(password, row.hash)) throw new AccountError('La password non è corretta.')
+  const row = confirmPassword(userId, password)
   db.prepare('DELETE FROM sessions WHERE userId = ?').run(userId)
   db.prepare('DELETE FROM users WHERE id = ?').run(userId)
   closeUser(userId)
   rmSync(userDir(userId), { recursive: true, force: true })
   const root = join(mediaDir, row.username)
+  rmSync(join(root, '.protetti'), { recursive: true, force: true })
   if (existsSync(root)) renameSync(root, `${root} (eliminato ${new Date().toISOString().slice(0, 19).replaceAll(':', '-')})`)
 }
 

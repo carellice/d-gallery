@@ -1,6 +1,6 @@
 import { useMemo, useRef, useState } from 'react'
 import { count, monthLabel, type Item } from '../../../shared/media.ts'
-import { CLEANUP, navigate, personFolder, placeFolder, PLACES, portraitUrl, SCREENSHOTS, set, similarOf, thumbUrl, TRASH, useStore, type Album, type Person } from '../lib/store.ts'
+import { CLEANUP, navigate, personFolder, placeFolder, PLACES, portraitUrl, SCREENSHOTS, set, similarOf, thumbUrl, TRASH, useStore, VAULT, type Album, type Person } from '../lib/store.ts'
 import { Appear, Bouncy, Gap, gold, Icon, Pill, type IconName } from '../components/ui.tsx'
 
 /** Trash, memories, people, folders (Grid.kt Folders). */
@@ -11,6 +11,7 @@ export function Folders({ bottom }: { bottom: number }) {
   const screenshots = useStore((s) => s.screenshots)
   const places = useStore((s) => s.places)
   const similar = useStore((s) => similarOf(s).length)
+  const protection = useStore((s) => s.protection)
   const everybody = useStore((s) => s.people)
   const query = useStore((s) => s.query.trim().toLowerCase())
   const memories = useMemo(() => {
@@ -36,6 +37,7 @@ export function Folders({ bottom }: { bottom: number }) {
           {screenshots.length > 0 && <Quick icon="screenshot" title="Screenshot" detail={count(screenshots.length, 'elemento', 'elementi')} open={() => navigate({ tab: 1, folder: SCREENSHOTS })} />}
           {places.length > 0 && <Quick icon="place" title="Luoghi" detail={count(places.length, 'posto', 'posti')} open={() => navigate({ tab: 1, folder: PLACES })} />}
           {all.length > 0 && <Quick icon="cleaning_services" title="Pulizia" detail={similar ? count(similar, 'gruppo simile', 'gruppi simili') : 'Nessun doppione'} open={() => navigate({ tab: 1, folder: CLEANUP })} />}
+          {protection && <Quick icon="lock" title="Protetta" detail="Chiusa a chiave" open={() => navigate({ tab: 1, folder: VAULT })} />}
         </div>
       )}
       {!query && memories.length > 0 && (

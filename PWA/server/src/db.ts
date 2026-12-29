@@ -15,8 +15,9 @@ mkdirSync(mediaDir, { recursive: true })
 
 // The files are the truth: a row says what the last scan or upload found at [path], relative to the
 // account folder. state: "ok"; "missing" when the file is not there any more (it may come back: the
-// disk was not mounted, the folder was moved); "erased" when it was deleted from the trash. The
-// erased rows stay, so a phone that still has that photo does not send it again.
+// disk was not mounted, the folder was moved); "erased" when it was deleted from the trash; "protected"
+// when it went into the protected section (vault.ts), and here nothing remains but its hash. These last
+// rows stay, so a phone that still has that photo does not send it again.
 const schema = `
 CREATE TABLE IF NOT EXISTS media (
   id INTEGER PRIMARY KEY AUTOINCREMENT, hash TEXT NOT NULL, path TEXT UNIQUE,
@@ -45,7 +46,7 @@ const added = {
 export type Row = {
   id: number; hash: string; path: string | null; size: number; mtime: number; video: number; date: number
   width: number; height: number; duration: number; favorite: number; trashedAt: number
-  state: 'ok' | 'missing' | 'erased'; rev: number
+  state: 'ok' | 'missing' | 'erased' | 'protected'; rev: number
   /** Which version of media.read() has looked inside the file: 0 is none. */
   read: number; screenshot: number; place: string; look: string; quality: number
 }
@@ -69,7 +70,7 @@ function open(owner: Owner): UserData {
   const root = join(mediaDir, owner.username)
   mkdirSync(root, { recursive: true })
   const db = new DatabaseSync(join(dir, 'dgallery.db'))
-  db.exec('PRAGMA journal_mode = WAL;')
+  db.exec('PRAGMA journal_mode = WAL; PRAGMA secure_delete = ON;') // what is deleted doesn't stay in the free space of the file
   db.exec(schema)
   const columns = new Set((db.prepare('PRAGMA table_info(media)').all() as { name: string }[]).map((c) => c.name))
   const missing = Object.entries(added).filter(([name]) => !columns.has(name))
@@ -105,6 +106,9 @@ export const root = () => user().root
 export const thumbsDir = () => user().thumbs
 export const currentUserId = () => user().id
 export const database = () => user().db
+
+/** What was deleted leaves the journal of the database too, not only the database. */
+export const scrub = () => user().db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
 
 export function transaction(work: () => void) {
   const { db } = user()
