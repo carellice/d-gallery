@@ -16,6 +16,9 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
+    <!-- La sezione protetta si apre anche con l'impronta o il volto. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+
     <!-- Aggiornamenti dall'app: legge le release GitHub e installa l'APK scaricato. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
@@ -45,6 +48,7 @@
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
+        <provider android:name=".VaultProvider" android:authorities="app.dgallery.protetti" android:exported="false" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

@@ -53,7 +53,7 @@ l'account col codice di invito), poi scegli le cartelle, o **Tutte le cartelle**
 ## Foto e video sul server
 
 Gli originali stanno in `<cartella>/<nome utente>/<album>/<file>`, con i loro nomi: si leggono anche senza
-D Gallery. Puoi copiarci file a mano (dalla condivisione di rete di CasaOS): ogni cartella diventa un album.
+D Gallery, tranne quelli della [sezione protetta](#sezione-protetta). Puoi copiarci file a mano (dalla condivisione di rete di CasaOS): ogni cartella diventa un album.
 Il server rilegge la cartella all'avvio e ogni ora; per farlo subito, Opzioni → *Rileggi la cartella*.
 
 - Foto: jpg, png, gif, webp, avif, heic, bmp, tiff, dng. Video: mp4, m4v, mov, 3gp, mkv, webm, avi, mpg, mts, wmv.
@@ -70,6 +70,26 @@ Il server rilegge la cartella all'avvio e ogni ora; per farlo subito, Opzioni �
   solo quando lo dici tu.
 - I video si vedono come sono, senza conversione: se il browser non conosce il formato, si scaricano.
 - Se il disco delle foto non è collegato, la libreria resta com'è e il server rifiuta gli invii.
+
+## Sezione protetta
+
+Foto e video che si aprono solo con un PIN, o con l'impronta e il volto dei dispositivi che scegli. Si attiva da
+Opzioni → *Sezione protetta*, dal browser o dall'app Android 4.2.0, e poi sta in Album, nella pagina **Protetta**.
+
+- **Proteggi**, su una foto aperta o su una selezione, la toglie dalla galleria e dagli album di tutti i dispositivi. Dentro
+  la sezione puoi anche caricare direttamente dal browser. **Togli da qui** riporta tutto in galleria.
+- I file stanno in `<cartella>/<nome utente>/.protetti`, cifrati con AES-256: né chi apre la condivisione di rete né chi
+  smonta il disco può leggerli. La chiave è nel database dell'account, chiusa a sua volta con il PIN.
+- Si richiude da sola dopo cinque minuti che non la usi, quando lasci la pagina o quando il browser va in secondo piano. Dopo alcuni PIN
+  sbagliati bisogna aspettare, ogni volta di più.
+- **Il PIN non si recupera.** Chi lo dimentica può solo eliminare la sezione, con la password dell'account, e ricominciare.
+- L'impronta e il volto nel browser funzionano solo in HTTPS, con un nome e non un indirizzo numerico, e se il browser lo permette
+  (estensione PRF delle passkey). Altrimenti resta il PIN.
+- **Usa HTTPS.** In HTTP il PIN e le foto attraversano la rete in chiaro, e chi la controlla può leggerli.
+- Per una seconda copia servono **tutte e due le cartelle**: i file cifrati stanno con le foto, la chiave con gli account.
+  Una senza l'altra non si apre.
+- Mentre la sezione è aperta la chiave sta nella memoria del server: chi lo amministra e lo modifica apposta può arrivarci.
+  Un file eliminato può essere ancora recuperabile dal disco con strumenti da laboratorio.
 
 ## Account
 
@@ -93,7 +113,8 @@ La copia riguarda account e libreria, **non** foto e video.
 - L'editor (ritaglio, rotazione, taglio dei video) c'è solo nell'app Android.
 - La ricerca di volti e animali la fa solo l'app Android; la PWA mostra ciò che ha trovato.
 - Il backup automatico lo fa solo l'app Android: un browser non può leggere le foto del telefono da solo.
-- Senza rete la PWA mostra la libreria e le immagini già viste.
+- Senza rete la PWA mostra la libreria e le immagini già viste, mai quelle protette.
+- Dentro la sezione protetta l'app Android blocca le schermate; un browser non può farlo.
 
 ## Sviluppo
 

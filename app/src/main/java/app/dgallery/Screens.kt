@@ -65,6 +65,7 @@ fun Library(h: Hub, request: () -> Unit) {
                                 }
                                 route == Route(1) -> Folders(h)
                                 route.folder == PLACES -> PlacesPage(h)
+                                route.folder == VAULT -> ProtectedPage(h, route)
                                 route.folder == CLEANUP -> CleanupPage(h)
                                 else -> Timeline(h, route)
                             }
@@ -113,9 +114,11 @@ private fun Header(h: Hub) {
     val folder = h.folder(h.route.folder)
     val bin = h.route.folder == TRASH
     val group = h.groups.find { it.album.id == h.route.folder }
+    val vault = h.route.folder == VAULT
     val title = folder?.name ?: sections[h.route.tab].first
     val detail = when {
         !h.loaded -> ""
+        vault && h.protection.items == null -> "Chiusa"
         h.route.folder == CLEANUP -> count(h.similar.size, "gruppo di foto simili", "gruppi di foto simili")
         h.route.folder == PLACES -> count(h.places.size, "posto", "posti")
         folder != null -> count(folder.items.size, "elemento", "elementi")
@@ -164,7 +167,7 @@ private fun Header(h: Hub) {
                 if (bin && h.trash.isNotEmpty()) {
                     Tool(Icons.Rounded.DeleteForever, "Svuota cestino", DF.Error) { h.erase(h.trash) }
                 }
-                if (h.route != Route(1) && h.route.folder != PLACES && h.route.folder != CLEANUP && !bin && h.all.isNotEmpty()) {
+                if (h.route != Route(1) && h.route.folder != PLACES && h.route.folder != CLEANUP && !bin && !vault && h.all.isNotEmpty()) {
                     Tool(Icons.Rounded.Slideshow, "Presentazione", DF.Primary) {
                         val items = when {
                             h.route.folder != null -> folder?.items.orEmpty()
@@ -175,8 +178,10 @@ private fun Header(h: Hub) {
                         else h.slides = Slides(title, items)
                     }
                 }
+                if (vault && h.protection.items == null) return@Row
+                if (vault) Tool(Icons.Rounded.Lock, "Chiudi a chiave", DF.Primary) { h.protection.lock() }
                 if (h.route.folder != CLEANUP) Tool(Icons.Rounded.Search, "Cerca") { h.searching = true }
-                Tool(Icons.Rounded.Tune, "Opzioni") { h.infoOpen = true }
+                Tool(Icons.Rounded.Tune, "Opzioni") { if (vault) h.protection.options = true else h.infoOpen = true }
             }
         }
     }
@@ -222,6 +227,10 @@ private fun Sidebar(h: Hub, selecting: Boolean) {
         if (h.places.isNotEmpty()) Entry(h.route.folder == PLACES, { h.navigate(Route(1, PLACES)) }) { tint ->
             Icon(Icons.Rounded.Place, null, Modifier.padding(horizontal = 4.dp).size(24.dp), tint)
             Text("Luoghi", Modifier.padding(start = 10.dp), tint, style = type.labelLarge)
+        }
+        if (h.protection.active) Entry(h.route.folder == VAULT, { h.navigate(Route(1, VAULT)) }) { tint ->
+            Icon(Icons.Rounded.Lock, null, Modifier.padding(horizontal = 4.dp).size(24.dp), tint)
+            Text("Protetta", Modifier.padding(start = 10.dp), tint, style = type.labelLarge)
         }
         h.albums.take(10).forEach { a ->
             Entry(h.route.folder == a.id, { h.navigate(Route(1, a.id)) }) { tint ->
@@ -279,6 +288,10 @@ private fun Actions(h: Hub) {
             TrashActions(h) { h.selected() }
             return@Row
         }
+        if (h.route.folder == VAULT) {
+            ProtectedActions(h) { h.selected() }
+            return@Row
+        }
         Action(Icons.Rounded.Share, "Condividi", Modifier.weight(1f)) { h.share(h.selected()) }
         val fav = h.selection.isNotEmpty() && h.favorites.containsAll(h.selection)
         Action(if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "Preferiti", Modifier.weight(1f), DF.Primary) {
@@ -286,6 +299,7 @@ private fun Actions(h: Hub) {
             h.selection = emptySet()
         }
         if (h.selected().any { it.remote }) Action(Icons.Rounded.Download, "Scarica", Modifier.weight(1f)) { h.download(h.selected()) }
+        if (h.protection.active) Action(Icons.Rounded.Lock, "Proteggi", Modifier.weight(1f)) { h.protection.ask(h.selected()) }
         Action(Icons.Rounded.DeleteOutline, "Elimina", Modifier.weight(1f), DF.Error) { h.remove(h.selected()) }
     }
 }

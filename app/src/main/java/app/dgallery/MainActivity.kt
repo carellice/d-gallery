@@ -41,6 +41,8 @@ import androidx.lifecycle.lifecycleScope
 import androidx.compose.ui.window.Dialog
 import coil3.*
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
+import coil3.intercept.Interceptor
+import coil3.request.CachePolicy
 import coil3.request.crossfade
 import coil3.video.VideoFrameDecoder
 import okhttp3.OkHttpClient
@@ -49,6 +51,11 @@ class App : Application(), SingletonImageLoader.Factory {
     override fun newImageLoader(context: PlatformContext) = ImageLoader.Builder(context)
         .components {
             add(VideoFrameDecoder.Factory())
+            // Quello che sta nella sezione protetta non si scrive mai in chiaro sul telefono.
+            add(Interceptor { chain ->
+                if ("/api/vault/" !in chain.request.data.toString()) chain.proceed()
+                else chain.withRequest(chain.request.newBuilder().diskCachePolicy(CachePolicy.DISABLED).build()).proceed()
+            })
             // Il cookie della sessione va solo al server collegato, mai a chi un reindirizzamento indicasse.
             val server = Server.get(this@App)
             add(OkHttpNetworkFetcherFactory(callFactory = {
@@ -80,6 +87,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() { super.onResume(); access(); hub.visible = true; hub.refresh() }
     override fun onPause() { super.onPause(); hub.visible = false }
+    override fun onStop() { hub.protection.lock(); super.onStop() }
     override fun onDestroy() { hub.stop(); super.onDestroy() }
 }
 
@@ -126,6 +134,7 @@ private fun Gallery(h: Hub, refresh: () -> Unit) {
     LaunchedEffect(h.granted) { if (h.granted && !h.partial && !Access.originals(activity)) permission.launch(arrayOf(ACCESS_MEDIA_LOCATION)) }
     BackHandler(h.viewer != null || h.route != Route() || h.selection.isNotEmpty() || h.searching) { h.back() }
     DueffeTheme {
+        Discreet(h.route.folder == VAULT || h.protection.asking != null)
         Surface(Modifier.fillMaxSize(), color = DF.Bg) {
             Box(Modifier.fillMaxSize()) {
                 Aurora(still = h.viewer != null || h.slides != null)
@@ -145,6 +154,7 @@ private fun Gallery(h: Hub, refresh: () -> Unit) {
                 if (h.infoOpen) Options(h, settings, request, allowBackup)
                 if (h.serverOpen) ServerSheet(h, allowBackup)
                 h.naming?.let { NameDialog(h, it) }
+                ProtectedDialogs(h)
                 if (h.forgetting) Dialog({ h.forgetting = false }) {
                     Column(Modifier.widthIn(max = 420.dp).card().padding(22.dp)) {
                         Text("Cancellare volti e nomi?", color = DF.Text, style = type.headlineSmall)

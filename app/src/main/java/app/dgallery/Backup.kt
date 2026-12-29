@@ -121,9 +121,7 @@ object Backup {
         for (part in list.chunked(20)) {
             val hashed = part.mapNotNull { m ->
                 job.ensureActive()
-                val link = links[m.key]?.takeIf { it.of(m) } ?: try {
-                    Link(m.size, m.modified, hash(context, m) { job.ensureActive() }, "").also { store.link(m.key, it) }
-                } catch (_: UnreadableException) { unread++; null }
+                val link = links[m.key]?.takeIf { it.of(m) } ?: try { link(context, m) { job.ensureActive() } } catch (_: UnreadableException) { unread++; null }
                 link?.let { m to it }
             }
             val states = server.check(hashed.map { it.second.hash })
@@ -134,6 +132,7 @@ object Backup {
                     link.hash in sent -> Unit
                     state.getString("state") == "ok" -> if (heart) store.heart(state.getLong("id"), true)
                     state.getString("state") == "trashed" -> if (only != null) server.act("/api/restore", listOf(state.getLong("id")))
+                    state.optBoolean("protected") -> store.link(m.key, link.copy(state = Link.PROTECTED))
                     state.getString("state") == "erased" && only == null -> store.link(m.key, link.copy(state = Link.ERASED))
                     only == null && !server.saves(m) -> Unit
                     else -> try {
@@ -181,9 +180,15 @@ object Backup {
     /** I byte veri del file: senza questa richiesta Android toglie il luogo dalle foto. */
     internal fun original(m: Media) = if (Build.VERSION.SDK_INT >= 29 && m.uri.authority == MediaStore.AUTHORITY) MediaStore.setRequireOriginal(m.uri) else m.uri
 
-    private fun open(context: Context, m: Media): InputStream = checkNotNull(context.contentResolver.openInputStream(original(m)))
+    /** Legge tutto il file e se ne ricorda l'impronta. */
+    private fun link(context: Context, m: Media, check: () -> Unit = {}) = Link(m.size, m.modified, hash(context, m, check), "").also { Server.get(context).store.link(m.key, it) }
 
-    private fun length(context: Context, m: Media): Long = try {
+    /** L'impronta di un file del telefono, letta di nuovo solo se è cambiato. */
+    internal fun print(context: Context, m: Media): String = (Server.get(context).store.links()[m.key]?.takeIf { it.of(m) } ?: link(context, m)).hash
+
+    internal fun open(context: Context, m: Media): InputStream = checkNotNull(context.contentResolver.openInputStream(original(m)))
+
+    internal fun length(context: Context, m: Media): Long = try {
         context.contentResolver.openFileDescriptor(original(m), "r")!!.use { it.statSize }.also { check(it > 0) }
     } catch (e: Exception) { throw UnreadableException(e) }
 

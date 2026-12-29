@@ -35,6 +35,7 @@ Native sources: `app/src/main/java/app/dgallery/`. Web files: `PWA/web/src/`.
 | People and animals: rows in Album, page, names | Grid.kt `Face`, Screens.kt `NameDialog` | `screens/Folders.tsx`, `App.tsx` `NameForm` | verified; the phones look for the faces, `server/src/faces.ts` keeps the groups |
 | Places | Grid.kt `PlacesPage`, Places.kt | `screens/Folders.tsx` `Places`, `server/src/places.ts` | verified |
 | Cleanup: similar photos, the best one | Cleanup.kt | `screens/Cleanup.tsx`, `server/src/look.ts`, `similar()` in `shared/media.ts` | verified; the same rules are written twice, with the same test in both |
+| Protected section | Protected.kt, Vault.kt | `screens/Protected.tsx`, `lib/vault.ts`, `server/src/vault.ts` | verified; Android blocks screenshots there and can also keep a section on the phone alone |
 
 ## Android app on the server (4.0.0)
 
@@ -43,7 +44,7 @@ Native sources: `app/src/main/java/app/dgallery/`. Web files: `PWA/web/src/`.
 | HTTP client, session in the Android Keystore, copy of the library, phone + server merge | `Server.kt` |
 | Backup: what to send, hashing of the original bytes, resumable upload, WorkManager, live check before deleting | `Backup.kt` |
 | Connection, folders, state, free space | `ServerScreen.kt` |
-| Tests, including a full round trip with a real server | `androidTest/ServerTest.kt` |
+| Tests, including a full round trip with a real server | `androidTest/ServerTest.kt`, `androidTest/VaultTest.kt` |
 
 Rules that protect the originals:
 

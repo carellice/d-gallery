@@ -188,6 +188,10 @@ fun Viewer(h: Hub, state: ViewerState) {
                         TrashActions(h) { listOf(current) }
                         return@Row
                     }
+                    if (current.protected) {
+                        ProtectedActions(h) { listOf(current) }
+                        return@Row
+                    }
                     Action(Icons.Rounded.Share, "Condividi", Modifier.weight(1f)) { h.share(listOf(current)) }
                     if (current.remote) Action(Icons.Rounded.Download, "Scarica", Modifier.weight(1f)) { h.download(listOf(current)) }
                     else Action(Icons.Rounded.Edit, "Modifica", Modifier.weight(1f)) { editing = true }
@@ -195,6 +199,7 @@ fun Viewer(h: Hub, state: ViewerState) {
                     val scale by animateFloatAsState(if (fav) 1.2f else 1f, spring(.32f, 360f), label = "Cuore")
                     Action(if (fav) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, "Preferiti", Modifier.weight(1f),
                         if (fav) DF.Primary else DF.Text, iconScale = scale) { h.toggleFavorite(listOf(current)) }
+                    if (h.protection.active) Action(Icons.Rounded.Lock, "Proteggi", Modifier.weight(1f)) { h.protection.ask(listOf(current)) }
                     Action(Icons.Rounded.DeleteOutline, "Elimina", Modifier.weight(1f), DF.Error) { h.remove(listOf(current)) }
                 }
             }
@@ -228,10 +233,10 @@ fun Viewer(h: Hub, state: ViewerState) {
                 java.text.SimpleDateFormat("d MMMM yyyy · HH:mm", java.util.Locale.ITALIAN).format(current.date))
             Detail(Icons.Rounded.AspectRatio, "Dimensioni", "${current.width} × ${current.height}  ·  " + MediaStoreRepo.bytes(current.size))
             Detail(Icons.Rounded.Code, "Formato", current.mime + if (current.video) " · " + MediaStoreRepo.duration(current.duration) else "")
-            if (h.server.config != null && current.expires == 0L) Detail(Icons.Rounded.CloudDone, "Dove",
+            if (h.server.config != null && current.expires == 0L && !current.protected) Detail(Icons.Rounded.CloudDone, "Dove",
                 if (current.remote) "Solo sul NAS" else if (current.server > 0) "Telefono e NAS" else "Solo sul telefono")
         }
-        if (h.server.config != null && current.expires == 0L && current.server == 0L)
+        if (h.server.config != null && current.expires == 0L && current.server == 0L && !current.protected)
             GoldButton("Salva sul NAS", Modifier.padding(top = 14.dp).fillMaxWidth(), Icons.Rounded.CloudUpload) { details = false; h.upload(listOf(current)) }
     }
 }

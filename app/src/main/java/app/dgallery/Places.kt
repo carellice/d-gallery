@@ -98,6 +98,8 @@ class Facts(context: Context, path: String? = File(context.noBackupFilesDir, "fo
     fun place(m: Media, place: String) = put(m, ContentValues().apply { put("place", place) })
     fun look(m: Media, look: String, quality: Float) = put(m, ContentValues().apply { put("look", look); put("quality", quality) })
 
+    fun forget(keys: Collection<String>) = keys.forEach { writableDatabase.delete("fact", "media = ?", arrayOf(it)) }
+
     private fun put(m: Media, values: ContentValues) {
         val db = writableDatabase
         db.execSQL("DELETE FROM fact WHERE media = ? AND (size <> ? OR modified <> ?)", arrayOf<Any>(m.key, m.size, m.modified))

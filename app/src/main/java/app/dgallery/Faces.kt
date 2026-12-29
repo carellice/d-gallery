@@ -319,9 +319,7 @@ class FaceStore(context: Context, path: String? = File(context.noBackupFilesDir,
                 val groups = if (f.animal) animals else people
                 val id = groups.nearest(f.vector, taken) ?: db.compileStatement("INSERT INTO subject(animal, cover) VALUES(?, ?)").use {
                     it.bindLong(1, if (f.animal) 1 else 0)
-                    it.bindBlob(2, ByteArrayOutputStream().also { out ->
-                        Detector.square(photo!!, f.box, 192, if (f.animal) 1f else 1.5f).compress(Bitmap.CompressFormat.JPEG, 88, out)
-                    }.toByteArray())
+                    it.bindBlob(2, cover(photo!!, f.box, f.animal))
                     it.executeInsert()
                 }
                 taken += id
@@ -398,6 +396,40 @@ class FaceStore(context: Context, path: String? = File(context.noBackupFilesDir,
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
     }
+
+    /** Come se queste foto non si fossero mai viste. Ritorna chi c'era e si vede anche altrove: il suo ritratto può venire da lì. */
+    fun forget(media: Collection<String>): Set<Long> {
+        val db = writableDatabase
+        val seen = HashSet<Long>()
+        db.beginTransaction()
+        try {
+            media.forEach { key ->
+                db.rawQuery("SELECT subject FROM face WHERE media = ?", arrayOf(key)).use { c -> while (c.moveToNext()) seen += c.getLong(0) }
+                db.delete("face", "media = ?", arrayOf(key))
+                db.delete("scanned", "media = ?", arrayOf(key))
+            }
+            seen.removeAll { id -> db.delete("subject", "id = ? AND NOT EXISTS (SELECT 1 FROM face WHERE subject = ?)", arrayOf("$id", "$id")) > 0 }
+            db.setTransactionSuccessful()
+        } finally { db.endTransaction() }
+        return seen
+    }
+
+    /** Le foto in cui compare, con il punto. */
+    fun where(subject: Long): List<Pair<String, FloatArray>> = readableDatabase.rawQuery("SELECT media, box FROM face WHERE subject = ? AND box IS NOT NULL", arrayOf("$subject")).use { c ->
+        buildList { while (c.moveToNext()) add(c.getString(0) to floats(c.getBlob(1))) }
+    }
+
+    /** Un altro ritratto, o nessuno. */
+    fun portrait(subject: Long, photo: Bitmap?, box: FloatArray?) {
+        val db = writableDatabase
+        val animal = db.rawQuery("SELECT animal FROM subject WHERE id = ?", arrayOf("$subject")).use { it.moveToFirst() && it.getInt(0) == 1 }
+        val cover = if (photo == null || box == null) ByteArray(0) else cover(photo, RectF(box[0] * photo.width, box[1] * photo.height, (box[0] + box[2]) * photo.width, (box[1] + box[3]) * photo.height), animal)
+        db.execSQL("UPDATE subject SET cover = ? WHERE id = ?", arrayOf<Any>(cover, subject))
+    }
+
+    private fun cover(photo: Bitmap, box: RectF, animal: Boolean) = ByteArrayOutputStream().also { out ->
+        Detector.square(photo, box, 192, if (animal) 1f else 1.5f).compress(Bitmap.CompressFormat.JPEG, 88, out)
+    }.toByteArray()
 
     fun clear() {
         val db = writableDatabase

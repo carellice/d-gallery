@@ -59,7 +59,7 @@ class ServerTest {
 
     @Test fun libraryArrivesInPieces() {
         Store(ctx, null).use { store ->
-            fun apply(json: String) = store.apply(JsonReader(json.reader())) { folder, free, _ -> assertEquals("/DATA/x" to 5L, folder to free) }
+            fun apply(json: String) = store.apply(JsonReader(json.reader())) { folder, free, _, _ -> assertEquals("/DATA/x" to 5L, folder to free) }
             fun item(id: Int, name: String) = """{"id":$id,"hash":"h$id","name":"$name","video":false,"date":1721296419000,"album":"Mare","width":1,"height":2,"size":3,"duration":0,"mime":"image/jpeg","favorite":true,"trashedAt":0,"nuovo":[1,{}]}"""
             val tail = ""","scanning":false,"folder":"/DATA/x","free":5}"""
             assertTrue(apply("""{"revision":"e-2","reset":true,"items":[${item(1, "a")},${item(2, "b")}],"gone":[]$tail"""))

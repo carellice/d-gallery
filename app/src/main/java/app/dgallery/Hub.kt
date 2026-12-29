@@ -50,7 +50,13 @@ data class Choice(val text: String, val danger: Boolean = false, val run: () -> 
 /** Cosa si chiede ad Android per i file del telefono. */
 private enum class Act { TRASH, RESTORE, DELETE }
 /** [items] ancora da fare; [then] parte solo quando Android ha fatto tutto. */
-private class Work(val act: Act, val items: List<Media>, val message: String, val then: suspend () -> Unit)
+private class Work(val act: Act, val items: List<Media>, val message: String, val refused: String? = null, val then: suspend () -> Unit)
+
+/** La foto, o il primo fotogramma del video, già dritta e, se non si dice altro, abbastanza grande per i volti. */
+internal suspend fun picture(context: Context, m: Media, side: Int = 1280, exact: Boolean = false): Bitmap? = SingletonImageLoader.get(context).execute(
+    ImageRequest.Builder(context).data(m.screen).size(side).allowHardware(false)
+        .apply { if (exact) precision(Precision.EXACT) }
+        .memoryCachePolicy(CachePolicy.DISABLED).diskCachePolicy(CachePolicy.DISABLED).build()).image?.toBitmap()
 
 class Hub(private val context: Context, private val scope: CoroutineScope) {
     private val prefs = context.getSharedPreferences("dgallery", Context.MODE_PRIVATE)
@@ -102,6 +108,10 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
     private var work: Work? = null
 
     val server = Server.get(context)
+    val protection = Protection(context, this, scope)
+    /** Originali di ciò che sta nella sezione protetta, ancora sul telefono: non si mostrano. */
+    var leftovers by mutableStateOf<List<Media>>(emptyList())
+        private set
     var serverOpen by mutableStateOf(false)
     /** L'app è davanti: si chiedono le novità al server. */
     var visible = false
@@ -120,6 +130,7 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         id == SCREENSHOTS -> Album(SCREENSHOTS, "Screenshot", screenshots)
         id == PLACES -> Album(PLACES, "Luoghi", emptyList())
         id == CLEANUP -> Album(CLEANUP, "Pulizia", emptyList())
+        id == VAULT -> Album(VAULT, "Protetta", protection.items.orEmpty())
         id.startsWith(PLACE) -> places.find { it.id == id }
         id.startsWith(Subject.PREFIX) -> groups.find { it.album.id == id }?.album
         else -> albums.find { it.id == id }
@@ -253,7 +264,7 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
                         progress = all.size - left.size to all.size
                         withContext(Dispatchers.Default) {
                             // Una foto illeggibile non si segna nell'archivio: si riprova al prossimo avvio.
-                            val photo = picture(next)
+                            val photo = picture(context, next)
                             if (photo != null) faces.save(next.key, photo, detector.find(photo), people, animals)
                             if (next.remote) lost = if (photo == null) lost + 1 else 0
                         }
@@ -282,13 +293,8 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         } catch (_: ServerException) { }
     }
 
-    /** La foto, o il primo fotogramma del video, già dritta e abbastanza grande per i volti. */
-    private suspend fun picture(m: Media, side: Int = 1280, exact: Boolean = false): Bitmap? = SingletonImageLoader.get(context).execute(
-        ImageRequest.Builder(context).data(m.screen).size(side).allowHardware(false)
-            .apply { if (exact) precision(Precision.EXACT) }
-            .memoryCachePolicy(CachePolicy.DISABLED).diskCachePolicy(CachePolicy.DISABLED).build()).image?.toBitmap()
-
     fun navigate(next: Route) {
+        if (next.folder != VAULT) protection.lock()
         selection = emptySet()
         query = ""
         searching = false
@@ -319,6 +325,7 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
             while (true) {
                 delay(30_000)
                 if (visible && Backup.progress == null) runCatching { server.sync() }
+                if (visible) protection.refresh()
             }
         }
     }
@@ -338,6 +345,7 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
             phone = emptyList()
             show(emptyList())
             trash = emptyList()
+            leftovers = emptyList()
             groups = emptyList()
             viewer = null
             loaded = false
@@ -353,23 +361,28 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
                 val whole = !partial
                 val (items, bin) = withContext(Dispatchers.IO) {
                     val read = facts.all()
-                    val list = MediaStoreRepo.load(context, allowedImages, allowedVideos)
+                    val found = MediaStoreRepo.load(context, allowedImages, allowedVideos)
                         .map { m -> read[m.key]?.takeIf { it.of(m) }?.let { m.copy(place = it.place.orEmpty(), look = it.look.orEmpty(), quality = it.quality) } ?: m }
                     // Null: il cestino non si è letto, e non si può dire cosa manca.
-                    val binned = runCatching { MediaStoreRepo.trash(context, allowedImages, allowedVideos) }.getOrNull()
+                    val old = runCatching { MediaStoreRepo.trash(context, allowedImages, allowedVideos) }.getOrNull()
+                    if (whole && old != null) moved(found + old)
+                    val links = server.store.links()
+                    fun covert(m: Media) = links[m.key]?.let { it.of(m) && it.state == Link.PROTECTED } == true
+                    val list = found.filterNot(::covert)
+                    val binned = old.orEmpty().filterNot(::covert)
+                    val left = (found + old.orEmpty()).filter(::covert)
+                    withContext(Dispatchers.Main) { leftovers = left }
                     phone = list
-                    if (config == null) list to binned.orEmpty()
+                    if (config == null) list to binned
                     else {
-                        if (whole && binned != null) moved(list + binned)
-                        val links = server.store.links()
                         val stored = server.store.items()
                         unsaved = Backup.todo(list, links, stored, server::saves).count(server::saves)
-                        val (merged, bin) = Server.merge(list, binned.orEmpty(), links, stored, config.url)
+                        val (merged, bin) = Server.merge(list, binned, links, stored, config.url)
                         hearts(merged)
                         merged to bin
                     }
                 }
-                val keys = (items + bin).mapTo(HashSet()) { it.key }
+                val keys = (items + bin + protection.items.orEmpty()).mapTo(HashSet()) { it.key }
                 val (screens, rest) = withContext(Dispatchers.Default) { items.partition { it.screenshot } }
                 val spots = withContext(Dispatchers.Default) {
                     rest.filter { it.place.isNotEmpty() }.groupBy { it.place }.map { (name, items) -> Album(PLACE + name, name, items) }
@@ -383,6 +396,7 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
                     if (left.isEmpty()) null else state.copy(items = left, start = state.start.coerceAtMost(left.lastIndex))
                 }
                 failed = false
+                forget()
                 if (!recognize || scanJob?.isActive == true) arrange() else scan()
                 look()
                 tidy()
@@ -428,11 +442,28 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
                 part.forEach { m ->
                     ensureActive()
                     val side = minOf(Similar.SIDE, maxOf(m.width, m.height)).takeIf { it > 0 } ?: Similar.SIDE
-                    val (look, quality) = picture(m, side, exact = true)?.let { Similar.look(it, m.width.toDouble() * m.height / 1e6) } ?: ("" to 0f)
+                    val (look, quality) = picture(context, m, side, exact = true)?.let { Similar.look(it, m.width.toDouble() * m.height / 1e6) } ?: ("" to 0f)
                     facts.look(m, look, quality)
                 }
                 withContext(Dispatchers.Main) { reload() }
             }
+        }
+    }
+
+    /** Di ciò che è finito nella sezione protetta, o non c'è più sul NAS, qui non restano volti né luoghi. */
+    private suspend fun forget() = withContext(Dispatchers.IO) {
+        val covert = server.store.links().filterValues { it.state == Link.PROTECTED }.keys
+        facts.forget(covert)
+        val ids = server.store.items().mapTo(HashSet()) { "s${it.id}" }
+        val gone = faces.scanned().filter { it in covert || ids.isNotEmpty() && it.startsWith("s") && it !in ids }
+        if (gone.isEmpty()) return@withContext
+        val running = scanJob
+        running?.cancelAndJoin()
+        // Il ritratto di chi si vede anche altrove può venire da una di queste foto: se ne fa un altro.
+        val known = all.associateBy { it.key }
+        faces.forget(gone).forEach { id ->
+            val (photo, box) = faces.where(id).take(8).firstNotNullOfOrNull { (key, box) -> known[key]?.let { m -> picture(context, m)?.let { it to box } } } ?: (null to null)
+            faces.portrait(id, photo, box)
         }
     }
 
@@ -510,7 +541,7 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         selection = if (m.key in selection) selection - m.key else selection + m.key
     }
 
-    fun selected(): List<Media> = (all + trash).filter { it.key in selection }
+    fun selected(): List<Media> = (all + trash + protection.items.orEmpty()).filter { it.key in selection }
 
     fun share(items: List<Media>) {
         if (items.isEmpty()) return
@@ -590,6 +621,7 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
     fun disconnect() {
         question = Question("Scollegare il server?", "Il backup si ferma. Sul NAS resta tutto, ma qui non vedrai più le foto che stanno solo lì.", listOf(Choice("Scollega", true) {
             scope.launch {
+                protection.leave()
                 server.disconnect()
                 Backup.schedule(context)
                 withContext(Dispatchers.IO) { SingletonImageLoader.get(context).run { diskCache?.clear(); memoryCache?.clear() } }
@@ -637,6 +669,46 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         }
     }
 
+    /** I contenuti con queste impronte sono nella sezione protetta: spariscono da qui e si chiede ad Android di eliminare gli originali. */
+    suspend fun hide(prints: Set<String>, message: String) {
+        val copies = withContext(Dispatchers.IO) {
+            java.io.File(context.cacheDir, "shared").deleteRecursively()
+            val links = server.store.links().filterValues { it.hash in prints }
+            links.forEach { (key, link) -> server.store.link(key, link.copy(state = Link.PROTECTED)) }
+            (MediaStoreRepo.load(context, photos, clips) + runCatching { MediaStoreRepo.trash(context, photos, clips) }.getOrDefault(emptyList())).filter { m -> links[m.key]?.of(m) == true }
+        }
+        runCatching { server.sync() }
+        SingletonImageLoader.get(context).memoryCache?.clear()
+        selection = emptySet()
+        viewer = null
+        reload()
+        if (copies.isEmpty()) toast = message else purge(copies, message)
+    }
+
+    private fun purge(copies: List<Media>, message: String) = write(copies) {
+        start(Work(Act.DELETE, copies, message, refused = "Gli originali restano sul telefono: li trovi nella sezione protetta") {})
+    }
+
+    /** Gli originali rimasti: si eliminano solo se la sezione aperta conferma adesso di averli. */
+    fun askLeftovers() {
+        val items = leftovers
+        question = Question("Eliminare gli originali?", "Sono ${count(items.size, "elemento", "elementi")} già nella sezione protetta, ma il file originale è ancora sul telefono e le altre app lo vedono.", listOf(
+            Choice("Elimina dal telefono", true) {
+                scope.launch {
+                    val links = withContext(Dispatchers.IO) { server.store.links() }
+                    val inside = try { protection.safe.holds(items.mapNotNullTo(HashSet()) { links[it.key]?.hash }) } catch (e: Exception) { toast = Protection.tell(e); return@launch }
+                    val sure = items.filter { links[it.key]?.hash in inside }
+                    if (sure.isEmpty()) toast = "Non risultano più in questa sezione: non tolgo nulla" else purge(sure, "Originali eliminati dal telefono")
+                }
+            },
+            Choice("Rimettili in galleria") {
+                scope.launch {
+                    withContext(Dispatchers.IO) { val links = server.store.links(); items.forEach { m -> links[m.key]?.let { server.store.link(m.key, it.copy(state = Link.ERASED)) } } }
+                    reload()
+                }
+            }))
+    }
+
     fun restore(items: List<Media>) = start(Work(Act.RESTORE, items.filter { !it.remote }, "Ripristinato") { server.act("/api/restore", items.filter { it.server > 0 }.map { it.server }) })
 
     fun erase(items: List<Media>) {
@@ -658,7 +730,7 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
                     Act.RESTORE -> MediaStore.createTrashRequest(resolver, uris, false)
                     Act.DELETE -> MediaStore.createDeleteRequest(resolver, uris)
                 }.intentSender
-                work = Work(next.act, next.items.drop(2000), next.message, next.then)
+                work = Work(next.act, next.items.drop(2000), next.message, next.refused, next.then)
             } catch (_: Exception) { toast = "Operazione non riuscita. Prova con meno elementi." }
             return
         }
@@ -668,7 +740,7 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
                     check(withContext(Dispatchers.IO) { resolver.delete(item.uri, null, null) } > 0)
                 } catch (e: Exception) {
                     if (Build.VERSION.SDK_INT == 29 && e is RecoverableSecurityException) {
-                        work = Work(next.act, next.items.drop(index), next.message, next.then)
+                        work = Work(next.act, next.items.drop(index), next.message, next.refused, next.then)
                         pendingRequest = e.userAction.actionIntent.intentSender
                     } else toast = "Eliminazione interrotta"
                     reload()
@@ -684,7 +756,9 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         pendingRequest = null
         val left = work
         work = null
-        if (ok && left != null) start(left) else reload()
+        if (ok && left != null) return start(left)
+        left?.refused?.let { toast = it }
+        reload()
     }
 
     private fun finish(last: Work) {

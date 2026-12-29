@@ -31,7 +31,7 @@ Dopo aver liberato il telefono, gli originali stanno solo sul disco del server: 
 ## Trova una foto
 
 - **Galleria** mostra gli scatti per giorno. Scegli Tutto, Foto o Video. Tocca la griglia o usa due dita per cambiare la dimensione delle miniature.
-- **Album** raccoglie il cestino, gli screenshot, i luoghi, la pulizia, i ricordi degli ultimi dodici mesi con foto, le persone, gli animali e le cartelle.
+- **Album** raccoglie il cestino, gli screenshot, i luoghi, la pulizia, la sezione protetta, i ricordi degli ultimi dodici mesi con foto, le persone, gli animali e le cartelle.
 - **Preferiti** raccoglie le foto e i video contrassegnati con il cuore.
 - **Cerca** filtra per nome del file, album, luogo o mese. Nella pagina Album cerca tra i nomi delle cartelle, delle persone e degli animali.
 
@@ -59,6 +59,20 @@ La ricerca avviene sul telefono, mentre l’app è aperta, e riprende da dove er
 
 Se il NAS è collegato, gruppi e nomi stanno lì e sono uguali su tutti i tuoi dispositivi, anche nel browser: un nome dato da una parte compare dappertutto. Basta un telefono con il riconoscimento attivo. In Wi-Fi guarda anche le foto che stanno solo sul NAS, caricate dal browser o da un altro telefono, in una versione ridotta. Al NAS vanno i vettori dei volti, cioè i numeri che dicono chi somiglia a chi, e la loro posizione nella foto. **Cancella volti e nomi** li toglie anche da lì.
 
+## Sezione protetta
+
+Nelle opzioni tocca **Sezione protetta** e scegli un PIN da 6 a 12 cifre. Poi apri una foto o un video, o selezionane più d’uno, e tocca **Proteggi**: escono dalla galleria, dagli album, dalle persone, dai luoghi e dalla ricerca, e si ritrovano solo in **Album**, nella pagina **Protetta**. Si apre con il PIN oppure, se lo attivi dalle sue opzioni, con l’impronta o il volto. Si richiude da sola quando lasci la pagina o l’app. Dentro le schermate e le registrazioni sono bloccate, e l’anteprima tra le app recenti resta nera. **Togli da qui** riporta la foto in galleria, **Elimina per sempre** non passa dal cestino.
+
+Se il NAS è collegato, la sezione sta lì, cifrata, ed è la stessa anche nel [browser](PWA/README.md#sezione-protetta). Serve il server 1.2.0 o successivo. Senza NAS sta sul telefono, cifrata: chi copia i file della memoria non li legge.
+
+Da sapere prima di usarla:
+
+- **Il PIN non si recupera.** Senza PIN e senza impronta le foto protette non le apre nessuno: si può solo eliminare la sezione e ricominciare.
+- Dopo alcuni PIN sbagliati bisogna aspettare, ogni volta di più.
+- La sezione sul telefono sparisce se disinstalli l’app o ne cancelli i dati, e non entra nei backup di Android.
+- Quando proteggi una foto del telefono, alla fine Android chiede di eliminare l’originale: conferma. Se rifiuti, l’originale resta leggibile dalle altre app e la sezione te lo ricorda.
+- D Gallery protegge la sua copia. Quelle già inviate, salvate in altre app o in altri cloud restano dove sono. Un file eliminato può essere ancora recuperabile dal disco con strumenti da laboratorio.
+
 ## Modifica una copia
 
 Apri una foto o un video e tocca la matita. Trascina gli angoli per ritagliare, sposta il riquadro dal centro, scegli il formato quadrato o ruota di 90°. Nei video puoi anche regolare inizio e fine con i due cursori e togliere l’audio. **Salva copia** crea un nuovo file. Le foto vengono esportate come JPEG o PNG statici, i video come MP4 secondo i codec del dispositivo. L’originale conserva i suoi metadati.
@@ -85,7 +99,7 @@ Le schermate mostrano illustrazioni di prova. L’app legge i contenuti autorizz
 
 ## Compilazione
 
-Servono JDK 17 e Android SDK 36. Esegui `./gradlew :app:assembleDebug` e, con un emulatore di prova, `./gradlew :app:connectedDebugAndroidTest`. `ServerTest` prova anche il giro completo con un server avviato sul computer: aggiungi `-Pandroid.testInstrumentationRunnerArguments.server=http://10.0.2.2:8098 -Pandroid.testInstrumentationRunnerArguments.invite=<codice>`. Su Windows usa `gradlew.bat`. Per firmare una release con la tua chiave configura localmente `keystore.properties`. In sua assenza la build usa la firma di debug.
+Servono JDK 17 e Android SDK 36. Esegui `./gradlew :app:assembleDebug` e, con un emulatore di prova, `./gradlew :app:connectedDebugAndroidTest`. `ServerTest` e `VaultTest` provano anche il giro completo con un server avviato sul computer: aggiungi `-Pandroid.testInstrumentationRunnerArguments.server=http://10.0.2.2:8098 -Pandroid.testInstrumentationRunnerArguments.invite=<codice>`. Su Windows usa `gradlew.bat`. Per firmare una release con la tua chiave configura localmente `keystore.properties`. In sua assenza la build usa la firma di debug.
 
 ## Licenza
 

@@ -382,6 +382,11 @@ fun Options(h: Hub, settings: () -> Unit, request: () -> Unit, allowBackup: () -
             Divider()
             OptionRow(Icons.Rounded.DeleteOutline, "Cancella volti e nomi") { h.infoOpen = false; h.forgetting = true }
             Divider()
+            OptionRow(Icons.Rounded.Fingerprint, "Sezione protetta", if (h.protection.active) "Attiva: si apre solo con il PIN, l’impronta o il volto" else "Attivala per nascondere foto e video dietro a un PIN") {
+                h.infoOpen = false
+                h.navigate(Route(1, VAULT))
+            }
+            Divider()
             OptionRow(Icons.Rounded.AutoAwesome, "Rivedi la guida") { h.infoOpen = false; h.intro = true }
             Divider()
             OptionRow(Icons.Rounded.Lock, "Permessi di accesso", click = settings)

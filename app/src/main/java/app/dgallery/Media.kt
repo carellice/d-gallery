@@ -41,8 +41,10 @@ data class Media(
 ) {
     /** Per le griglie e per lo schermo intero: dal NAS arrivano versioni leggere, non l'originale. */
     val tile: Uri get() = version("thumb")
+    /** Sta nella sezione protetta: niente cuori, copie o condivisioni. */
+    val protected: Boolean get() = key.startsWith("p")
     val screen: Uri get() = if (mime == "image/gif") uri else version("preview")
-    private fun version(kind: String) = if (remote) Uri.parse(uri.toString().replace("/file?", "/$kind?")) else uri
+    private fun version(kind: String) = if (remote || protected && kind == "thumb") Uri.parse(uri.toString().replace("/file?", "/$kind?")) else uri
 }
 
 data class Album(val id: String, val name: String, val items: List<Media>)

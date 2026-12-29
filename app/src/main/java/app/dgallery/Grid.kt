@@ -50,9 +50,10 @@ private fun Empty(h: Hub) {
         val favorites = h.route.tab == 2 && h.query.isBlank() && h.filter == 0
         val bin = h.route.folder == TRASH && h.query.isBlank() && h.filter == 0
         val places = h.route.folder == PLACES
+        val vault = h.route.folder == VAULT && h.query.isBlank() && h.filter == 0
         Box(Modifier.reveal(0).graphicsLayer { scaleX = 1f + .05f * breath.value; scaleY = scaleX }.size(104.dp).card(28.dp),
             contentAlignment = Alignment.Center) {
-            Icon(if (favorites) Icons.Rounded.FavoriteBorder else if (bin) Icons.Rounded.DeleteOutline else if (places) Icons.Rounded.Place else Icons.Rounded.PhotoLibrary, null, Modifier.size(46.dp), DF.Primary)
+            Icon(if (favorites) Icons.Rounded.FavoriteBorder else if (bin) Icons.Rounded.DeleteOutline else if (places) Icons.Rounded.Place else if (vault) Icons.Rounded.Lock else Icons.Rounded.PhotoLibrary, null, Modifier.size(46.dp), DF.Primary)
         }
         Spacer(Modifier.height(26.dp))
         if (favorites) Headline("Le tue preferite", "preferite", type.headlineMedium, Modifier.reveal(1))
@@ -60,7 +61,7 @@ private fun Empty(h: Hub) {
         else Headline("Nessun elemento", "elemento", type.headlineMedium, Modifier.reveal(1))
         Spacer(Modifier.height(16.dp))
         if (h.filter != 0 || h.query.isNotEmpty()) GoldButton("Mostra tutto", filled = false, dense = true) { h.filter = 0; h.query = "" }
-        else Text(if (favorites) "Tocca il cuore nel visore per ritrovarle qui." else if (bin) "Quello che elimini resta qui per 30 giorni." else if (places) "Le foto e i video con la posizione appariranno qui." else "Qui appariranno le foto e i video del dispositivo.",
+        else Text(if (favorites) "Tocca il cuore nel visore per ritrovarle qui." else if (bin) "Quello che elimini resta qui per 30 giorni." else if (places) "Le foto e i video con la posizione appariranno qui." else if (vault) "Apri una foto, o selezionane più d’una, e tocca Proteggi." else "Qui appariranno le foto e i video del dispositivo.",
             Modifier.reveal(2), DF.Muted, style = type.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
@@ -77,7 +78,7 @@ fun Folders(h: Hub) {
     val memories = groups ?: return
     val subjects = remember(h.groups, h.query) { h.groups.filter { h.query.isBlank() || it.subject.name.matchesText(h.query) } }
     val browsing = h.query.isBlank()
-    if (folders.isEmpty() && subjects.isEmpty() && (!browsing || h.trash.isEmpty() && h.screenshots.isEmpty())) { Empty(h); return }
+    if (folders.isEmpty() && subjects.isEmpty() && (!browsing || h.trash.isEmpty() && h.screenshots.isEmpty() && !h.protection.active)) { Empty(h); return }
     LazyVerticalGrid(GridCells.Adaptive(150.dp), contentPadding = PaddingValues(20.dp, 4.dp, 20.dp, gridBottom()),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         // In cima: sotto persone e cartelle non si troverebbero.
@@ -94,6 +95,9 @@ fun Folders(h: Hub) {
             if (h.gallery.isNotEmpty()) item(key = "Pulizia") {
                 Quick(Icons.Rounded.CleaningServices, "Pulizia", if (h.similar.isEmpty()) "Nessun doppione" else count(h.similar.size, "gruppo simile", "gruppi simili")) { h.navigate(Route(1, CLEANUP)) }
             }
+        }
+        if (browsing && h.protection.active) item(key = "Protetta") {
+            Quick(Icons.Rounded.Lock, "Protetta", "Chiusa a chiave") { h.navigate(Route(1, VAULT)) }
         }
         if (browsing && memories.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
             Column(Modifier.padding(top = 8.dp)) {
@@ -366,7 +370,7 @@ private fun Tile(m: Media, h: Hub, modifier: Modifier, open: () -> Unit) {
             Modifier.align(Alignment.TopStart).padding(6.dp).background(DF.Bg.copy(.78f), CircleShape))
         else if (h.isFavorite(m)) Icon(Icons.Rounded.Favorite, "Preferito", Modifier.padding(6.dp).size(22.dp)
             .background(DF.Bg.copy(.7f), CircleShape).padding(4.dp), DF.Primary)
-        if (m.remote) Icon(Icons.Rounded.CloudDone, "Solo sul NAS", Modifier.align(Alignment.BottomEnd).padding(6.dp).size(22.dp)
+        if (m.remote && !m.protected) Icon(Icons.Rounded.CloudDone, "Solo sul NAS", Modifier.align(Alignment.BottomEnd).padding(6.dp).size(22.dp)
             .background(DF.Bg.copy(.7f), CircleShape).padding(4.dp), DF.Text)
         androidx.compose.animation.AnimatedVisibility(selected, Modifier.align(Alignment.TopEnd),
             enter = scaleIn(spring(.42f, 380f)), exit = scaleOut()) {

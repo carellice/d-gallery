@@ -4,6 +4,7 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.*
@@ -188,12 +189,13 @@ private fun FolderChoice(h: Hub, allowBackup: () -> Unit) {
 private fun Check(on: Boolean) = Icon(if (on) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked, null, Modifier.size(26.dp), if (on) DF.Primary else DF.Muted)
 
 @Composable
-private fun Field(value: String, hint: String, keyboard: KeyboardType, last: Boolean = false, change: (String) -> Unit) {
+internal fun Field(value: String, hint: String, keyboard: KeyboardType, last: Boolean = false, done: () -> Unit = {}, change: (String) -> Unit) {
     val shape = RoundedCornerShape(16.dp)
     BasicTextField(value, change, Modifier.fillMaxWidth().height(52.dp).clip(shape).background(DF.Bg).border(1.dp, DF.LineStrong, shape)
         .semantics { contentDescription = hint }, singleLine = true, textStyle = type.bodyLarge.copy(color = DF.Text),
-        keyboardOptions = KeyboardOptions(keyboardType = keyboard, autoCorrectEnabled = false, imeAction = if (last) ImeAction.Done else ImeAction.Next), cursorBrush = SolidColor(DF.Primary),
-        visualTransformation = if (keyboard == KeyboardType.Password) PasswordVisualTransformation() else VisualTransformation.None,
+        keyboardOptions = KeyboardOptions(keyboardType = keyboard, autoCorrectEnabled = false, imeAction = if (last) ImeAction.Done else ImeAction.Next),
+        keyboardActions = KeyboardActions(onDone = { defaultKeyboardAction(ImeAction.Done); done() }), cursorBrush = SolidColor(DF.Primary),
+        visualTransformation = if (keyboard == KeyboardType.Password || keyboard == KeyboardType.NumberPassword) PasswordVisualTransformation() else VisualTransformation.None,
         decorationBox = { field ->
             Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.CenterStart) {
                 if (value.isEmpty()) Text(hint, color = DF.Muted, style = type.bodyLarge, maxLines = 1)

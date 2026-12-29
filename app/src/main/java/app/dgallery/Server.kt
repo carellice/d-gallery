@@ -13,6 +13,7 @@ import android.util.JsonToken
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import coil3.SingletonImageLoader
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
@@ -41,7 +42,7 @@ class ServerException(message: String, val status: Int = 0, val body: JSONObject
 class UnreadableException(cause: Exception) : Exception(cause)
 
 /** Cifra piccoli segreti con una chiave AES che non esce mai dall'Android Keystore. */
-private object SecretBox {
+internal object SecretBox {
     private const val ALIAS = "dgallery_server_secret"
 
     private fun key(): SecretKey {
@@ -83,6 +84,8 @@ data class Link(val size: Long, val modified: Long, val hash: String, val state:
         const val ERASED = "erased"
         /** Un formato che il server non accetta. */
         const val REFUSED = "refused"
+        /** Sta nella sezione protetta: la copia ancora sul telefono non si mostra e non si salva. */
+        const val PROTECTED = "protected"
     }
 }
 
@@ -122,11 +125,12 @@ class Store(context: Context, path: String? = File(context.noBackupFilesDir, "se
     val revision: String? get() = readableDatabase.rawQuery("SELECT value FROM meta WHERE name = 'revision'", null).use { if (it.moveToFirst()) it.getString(0) else null }
 
     /** Applica la risposta di /api/state, tutta o niente. Ritorna se è cambiato qualcosa. */
-    @Synchronized fun apply(json: JsonReader, about: (folder: String, free: Long, faces: String) -> Unit): Boolean {
+    @Synchronized fun apply(json: JsonReader, about: (folder: String, free: Long, faces: String, vault: Boolean?) -> Unit): Boolean {
         var revision = ""
         var folder = ""
         var free = 0L
         var faces = ""
+        var vault: Boolean? = null
         var count = 0
         val db = writableDatabase
         db.beginTransaction()
@@ -137,6 +141,7 @@ class Store(context: Context, path: String? = File(context.noBackupFilesDir, "se
                 "folder" -> folder = json.nextString()
                 "free" -> free = json.nextLong()
                 "faces" -> faces = json.nextString()
+                "vault" -> vault = json.nextBoolean()
                 // Il server lo scrive prima degli elementi.
                 "reset" -> if (json.nextBoolean()) { db.delete("item", null, null); count++ }
                 "items" -> json.each { db.insertWithOnConflict("item", null, item(json), SQLiteDatabase.CONFLICT_REPLACE); count++ }
@@ -147,7 +152,7 @@ class Store(context: Context, path: String? = File(context.noBackupFilesDir, "se
             db.insertWithOnConflict("meta", null, ContentValues().apply { put("name", "revision"); put("value", revision) }, SQLiteDatabase.CONFLICT_REPLACE)
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
-        about(folder, free, faces)
+        about(folder, free, faces, vault)
         if (count > 0) cached = null
         return count > 0
     }
@@ -204,7 +209,9 @@ class Store(context: Context, path: String? = File(context.noBackupFilesDir, "se
     fun hearted(id: Long, on: Boolean) { writableDatabase.delete("heart", "id = ? AND favorite = ?", arrayOf("$id", if (on) "1" else "0")) }
 
     @Synchronized fun clear() {
-        listOf("item", "link", "heart", "meta").forEach { writableDatabase.delete(it, null, null) }
+        listOf("item", "heart", "meta").forEach { writableDatabase.delete(it, null, null) }
+        // Ciò che è protetto resta nascosto anche senza server, o con un altro account.
+        writableDatabase.delete("link", "state <> ?", arrayOf(Link.PROTECTED))
         cached = null
         changed()
     }
@@ -214,10 +221,12 @@ class Store(context: Context, path: String? = File(context.noBackupFilesDir, "se
  * Il server di casa: foto e video salvati lì, da qualunque telefono. Una sola istanza per processo:
  * la usano la galleria, il backup in background e il caricatore delle immagini.
  */
-class Server private constructor(context: Context) {
+class Server private constructor(private val context: Context) {
     private val sp = context.getSharedPreferences("server", Context.MODE_PRIVATE)
     val store = Store(context)
     private val syncing = Mutex()
+    /** Le copie di ciò che è protetto sono state cercate fino in fondo. */
+    @Volatile private var settled = false
 
     /** Null quando l'app mostra solo il telefono. */
     var config by mutableStateOf(load())
@@ -229,6 +238,17 @@ class Server private constructor(context: Context) {
         private set
     var free by mutableStateOf(0L)
         private set
+    /** Sul server la sezione protetta è attiva; null se è di una versione che non la conosce. */
+    var vault by mutableStateOf(sp.getString("vault", null)?.toBoolean())
+        private set
+    /** Fa leggere nella sezione protetta mentre è aperta. Solo in memoria. */
+    @Volatile private var pass: String? = null
+
+    fun knowVault(on: Boolean?) {
+        if (vault == on) return
+        vault = on
+        sp.edit().putString("vault", on?.toString()).apply()
+    }
 
     val lastUrl: String get() = sp.getString("url", "").orEmpty()
     val lastUsername: String get() = sp.getString("username", "").orEmpty()
@@ -274,13 +294,12 @@ class Server private constructor(context: Context) {
             http(url, if (invite != null) "/api/register" else "/api/login", "POST", null) { c ->
                 c.send(body)
                 c.check()
-                c.headerFields.filterKeys { it.equals("Set-Cookie", ignoreCase = true) }.values.flatten()
-                    .firstNotNullOfOrNull { Regex("$SESSION=([^;]+)").find(it)?.groupValues?.get(1) }
-                    ?: throw ServerException("Il server non ha aperto la sessione: è davvero D Gallery?")
+                c.given(SESSION) ?: throw ServerException("Il server non ha aperto la sessione: è davvero D Gallery?")
             }
         }
         withContext(Dispatchers.IO) { store.clear(); forgetPeople() }
         problem = null
+        knowVault(null)
         sp.edit().putString("url", url).putString("username", username.trim()).putString("token", SecretBox.encrypt(token)).apply()
         config = load()
     }
@@ -291,7 +310,9 @@ class Server private constructor(context: Context) {
         sp.edit().remove("token").apply()
         pause(false)
         config = null
+        pass = null
         problem = null
+        knowVault(null)
         withContext(Dispatchers.IO) { forgetPeople(); store.clear() }
     }
 
@@ -310,9 +331,10 @@ class Server private constructor(context: Context) {
                 }
                 val since = store.revision?.let { "?since=$it" }.orEmpty()
                 var faces = ""
+                val before = store.items()
                 var changed = http(c.url, "/api/state$since", "GET", c.token) { conn ->
                     conn.check()
-                    JsonReader(conn.inputStream.bufferedReader()).use { json -> store.apply(json) { f, n, r -> folder = f; free = n; faces = r } }
+                    JsonReader(conn.inputStream.bufferedReader()).use { json -> store.apply(json) { f, n, r, v -> folder = f; free = n; faces = r; knowVault(v) } }
                 }
                 // Un server più vecchio non dice nulla: ogni telefono tiene i suoi gruppi.
                 if (faces.isNotEmpty() && faces != people()?.revision) {
@@ -322,12 +344,61 @@ class Server private constructor(context: Context) {
                 }
                 problem = null
                 if (config == c && changed) store.changed()
+                if (config == c && (changed || !settled)) leftovers(before, c.url)
             } catch (e: Exception) {
                 if (e !is ServerException && e !is IllegalStateException && e !is org.json.JSONException) throw e
                 val told = e as? ServerException ?: ServerException("Risposta non valida: è davvero un server D Gallery?")
                 problem = told.message
                 throw told
             }
+        }
+    }
+
+    /** Ciò che la libreria non ha più sparisce anche da questo telefono: le immagini in cache, e se è stato protetto le copie nella galleria. */
+    private suspend fun leftovers(before: List<Item>, url: String) {
+        settled = false
+        val now = store.items()
+        val ids = now.mapTo(HashSet()) { it.id }
+        val gone = before.filter { it.id !in ids }
+        if (gone.isNotEmpty()) SingletonImageLoader.get(context).run {
+            gone.forEach { i -> media(i, url).run { listOf("$tile", "$screen", "$screen&large=1", "$uri").forEach { diskCache?.remove(it) } } }
+            memoryCache?.clear()
+        }
+        val here = now.mapTo(HashSet()) { it.hash }
+        val links = store.links()
+        links.forEach { (key, link) -> if (link.state == Link.PROTECTED && link.hash in here) store.link(key, link.copy(state = "")) }
+        // Quelle in attesa del backup si chiedono di nuovo: sono poche, e un altro dispositivo può averle protette.
+        val unknown = links.filterValues { it.state.isEmpty() && it.hash !in here }
+        if (unknown.isEmpty() || vault != true) { settled = true; return }
+        val states = check(unknown.values.map { it.hash })
+        val hidden = unknown.filterValues { states.optJSONObject(it.hash)?.optBoolean("protected") == true }
+        hidden.forEach { (key, link) -> store.link(key, link.copy(state = Link.PROTECTED)) }
+        if (hidden.isNotEmpty()) store.changed()
+        settled = true
+    }
+
+    // ---------- sezione protetta ----------
+
+    suspend fun vaultItems(): List<Media> = withContext(Dispatchers.IO) {
+        val c = config ?: throw ServerException("Non collegato")
+        val items = http(c.url, "/api/vault/items", "GET", c.token) { conn -> conn.check(); JSONObject(conn.inputStream.bufferedReader().use { it.readText() }) }.getJSONArray("items")
+        List(items.length()) { n ->
+            items.getJSONObject(n).run {
+                // Gli id della sezione protetta sono negativi: non si confondono mai con quelli della libreria.
+                val id = getLong("id")
+                Media("p${-id}", Uri.parse("${c.url}/api/vault/${-id}/file?v=${getString("hash").take(12)}"), getString("name"), getBoolean("video"), getLong("date"), "", getString("album"),
+                    getInt("width"), getInt("height"), getLong("size"), getLong("duration"), getString("mime"), server = id, remote = true, place = if (isNull("place")) "" else getString("place"))
+            }
+        }.sortedByDescending { it.date }
+    }
+
+    /** Da subito qui non si legge più niente, anche se il server non risponde. */
+    suspend fun leaveVault() {
+        val c = config
+        val old = pass ?: return
+        pass = null
+        if (c != null) withContext(Dispatchers.IO) {
+            runCatching { http(c.url, "/api/vault/lock", "POST", c.token) { conn -> conn.setRequestProperty("Cookie", "$SESSION=${c.token}; $VAULT_PASS=$old"); conn.send(JSONObject()); conn.check() } }
         }
     }
 
@@ -378,14 +449,14 @@ class Server private constructor(context: Context) {
      * Manda un file, da dove il server era arrivato. Il server lo accetta solo se il contenuto ha proprio [hash].
      * [progress] riceve i byte mandati e può interrompere lanciando un'eccezione.
      */
-    suspend fun upload(m: Media, hash: String, size: Long, from: Long, favorite: Boolean, open: () -> InputStream, progress: (Long) -> Unit) = withContext(Dispatchers.IO) {
+    suspend fun upload(m: Media, hash: String, size: Long, from: Long, favorite: Boolean, open: () -> InputStream, path: String = "/api/upload", progress: (Long) -> Unit) = withContext(Dispatchers.IO) {
         val c = config ?: throw ServerException("Non collegato")
         var offset = from
         repeat(3) { attempt ->
             val query = listOf("name" to m.name, "album" to m.bucket, "size" to size, "date" to m.date, "hash" to hash, "offset" to offset, "favorite" to if (favorite) 1 else 0)
                 .joinToString("&") { (k, v) -> k + "=" + URLEncoder.encode(v.toString(), "UTF-8") }
             try {
-                return@withContext http(c.url, "/api/upload?$query", "POST", c.token) { conn ->
+                return@withContext http(c.url, "$path?$query", "POST", c.token) { conn ->
                     // Alla fine il server rilegge il file dal disco: per un video lungo serve tempo.
                     conn.readTimeout = 600_000
                     conn.doOutput = true
@@ -437,18 +508,22 @@ class Server private constructor(context: Context) {
 
     /** Il cookie della sessione, solo verso il server. */
     fun headers(uri: Uri): Map<String, String> = cookie(uri.toString())?.let { mapOf("Cookie" to it) }.orEmpty()
-    fun cookie(url: String): String? = config?.takeIf { url.startsWith(it.url + "/") }?.let { "$SESSION=${it.token}" }
+    fun cookie(url: String): String? = config?.takeIf { url.startsWith(it.url + "/") }?.let { cookies(url.removePrefix(it.url), it.token) }
+    private fun cookies(path: String, token: String) = "$SESSION=$token" + (pass?.takeIf { path.startsWith("/api/vault/") }?.let { "; $VAULT_PASS=$it" } ?: "")
 
     /** Una foto del server come la mostra la galleria. */
     fun media(i: Item): Media? = config?.let { media(i, it.url) }
 
     // ---------- HTTP ----------
 
-    private suspend fun post(path: String, body: JSONObject): JSONObject = withContext(Dispatchers.IO) {
+    internal suspend fun post(path: String, body: JSONObject): JSONObject = withContext(Dispatchers.IO) {
         val c = config ?: throw ServerException("Non collegato")
         http(c.url, path, "POST", c.token) { conn ->
+            // Mettere al sicuro o riportare indietro un video lungo prende tempo.
+            if (path.startsWith("/api/vault/")) conn.readTimeout = 600_000
             conn.send(body)
             conn.check()
+            conn.given(VAULT_PASS)?.let { pass = it }
             JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
         }
     }
@@ -469,8 +544,11 @@ class Server private constructor(context: Context) {
         connectTimeout = 10_000
         readTimeout = 60_000
         instanceFollowRedirects = false
-        if (token != null) setRequestProperty("Cookie", "$SESSION=$token")
+        if (token != null) setRequestProperty("Cookie", cookies(path, token))
     }
+
+    private fun HttpURLConnection.given(cookie: String): String? = headerFields.filterKeys { it.equals("Set-Cookie", ignoreCase = true) }.values.flatten()
+        .firstNotNullOfOrNull { Regex("$cookie=([^;]+)").find(it)?.groupValues?.get(1) }
 
     private fun HttpURLConnection.send(body: JSONObject) {
         setRequestProperty("Content-Type", "application/json")
@@ -503,6 +581,7 @@ class Server private constructor(context: Context) {
 
     companion object {
         private const val SESSION = "dgallery_session"
+        private const val VAULT_PASS = "dgallery_vault"
         const val CAMERA = "camera"
 
         @Volatile private var instance: Server? = null
