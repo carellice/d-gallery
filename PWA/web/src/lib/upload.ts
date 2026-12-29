@@ -15,13 +15,53 @@ export function pickFiles() {
 }
 
 /** Into the open album, or into "Caricamenti". */
-export function addFiles(files: File[]) {
-  if (!files.length) return
+function openAlbum() {
   const { folder } = getStore().route
-  const album = folder && folder !== TRASH && folder !== NO_ALBUM ? folder : 'Caricamenti'
+  return folder && folder !== TRASH && folder !== NO_ALBUM ? folder : 'Caricamenti'
+}
+
+export const addFiles = (files: File[]) => enqueue(files.map((file) => ({ file, album: openAlbum() })))
+
+function enqueue(files: { file: File; album: string }[]) {
+  if (!files.length) return
   const idle = queue.length === 0
-  queue.push(...files.map((file) => ({ file, album })))
+  for (const f of files) queue.push(f) // push(...files) overflows the stack with a very large folder
   if (idle) void run()
+}
+
+/** What a dropped folder may hold next to the photos (Thumbs.db, documents) is left out; the server has the last word. */
+const isMedia = (f: File) => /^(image|video)\//.test(f.type) || /\.(heic|heif|avif|dng|tiff?|mkv|avi|mts|m2ts|mpe?g|wmv|3gp|3g2|m4v|mov)$/i.test(f.name)
+
+/** Files and folders dropped on the page. Every folder becomes an album with its name, as in the folder of the server. */
+export async function addDropped(data: DataTransfer) {
+  const album = openAlbum()
+  // The list empties as soon as the drop event ends: the entries must be taken before the first await.
+  const entries = [...data.items].map((i) => i.webkitGetAsEntry()).filter((e) => e != null)
+  if (!entries.some((e) => e.isDirectory)) return addFiles([...data.files])
+  const found: { file: File; album: string }[] = []
+  let unread = 0
+  const walk = async (entry: FileSystemEntry, into: string) => {
+    if (entry.name.startsWith('.')) return
+    try {
+      if (entry.isFile) {
+        const file = await new Promise<File>((ok, no) => (entry as FileSystemFileEntry).file(ok, no))
+        if (isMedia(file)) found.push({ file, album: into })
+        return
+      }
+      const reader = (entry as FileSystemDirectoryEntry).createReader()
+      // It hands over about a hundred names at a time, until an empty list.
+      for (;;) {
+        const part = await new Promise<FileSystemEntry[]>((ok, no) => reader.readEntries(ok, no))
+        if (!part.length) break
+        for (const child of part) await walk(child, entry.name)
+      }
+    } catch { unread++ }
+  }
+  toast('Leggo la cartella…')
+  for (const entry of entries) await walk(entry, album)
+  if (unread) toast(count(unread, 'elemento non si legge', 'elementi non si leggono'))
+  else if (!found.length) toast('Nessuna foto e nessun video in questa cartella')
+  enqueue(found)
 }
 
 async function run() {

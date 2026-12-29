@@ -57,7 +57,8 @@ D Gallery. Puoi copiarci file a mano (dalla condivisione di rete di CasaOS): ogn
 Il server rilegge la cartella all'avvio e ogni ora; per farlo subito, Opzioni → *Rileggi la cartella*.
 
 - Foto: jpg, png, gif, webp, avif, heic, bmp, tiff, dng. Video: mp4, m4v, mov, 3gp, mkv, webm, avi, mpg, mts, wmv.
-- Dal browser puoi caricare file con il pulsante **Carica** o trascinandoli nella pagina.
+- Dal browser puoi caricare file con il pulsante **Carica** o trascinandoli nella pagina. Trascinando una
+  cartella si caricano le foto e i video che contiene, anche nelle sottocartelle: ognuna diventa un album.
 - Il **cestino** tiene foto e video per 30 giorni.
 - I video si vedono come sono, senza conversione: se il browser non conosce il formato, si scaricano.
 - Se il disco delle foto non è collegato, la libreria resta com'è e il server rifiuta gli invii.

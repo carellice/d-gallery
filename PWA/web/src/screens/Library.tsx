@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { animate, AnimatePresence, motion, useMotionValue, useTransform } from 'framer-motion'
 import { count } from '../../../shared/media.ts'
 import { back, download, erase, favorite, navigate, restore, selected, set, share, thumbUrl, toast, trash as toTrash, TRASH, useStore, type Route } from '../lib/store.ts'
-import { addFiles, pickFiles } from '../lib/upload.ts'
+import { addDropped, pickFiles } from '../lib/upload.ts'
 import { Action, Bouncy, danger, Field, gold, Headline, Icon, Logo, muted, ProgressLine, Shelf, Tool, type IconName } from '../components/ui.tsx'
 import { ease, spring, tween } from '../components/motion.ts'
 import { Folders } from './Folders.tsx'
@@ -43,7 +43,7 @@ export function Library() {
     <div className="fill row status-pad" style={{ alignItems: 'stretch' }}
       onDragOver={(e) => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true) } }}
       onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false) }}
-      onDrop={(e) => { e.preventDefault(); setOver(false); addFiles([...e.dataTransfer.files]) }}>
+      onDrop={(e) => { e.preventDefault(); setOver(false); void addDropped(e.dataTransfer) }}>
       {wide && <Sidebar selecting={selecting} />}
       <main className="grow column" style={{ position: 'relative' }}>
         <Header />
