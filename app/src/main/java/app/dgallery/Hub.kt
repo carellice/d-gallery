@@ -32,6 +32,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.time.YearMonth
 
 data class Route(val tab: Int = 0, val folder: String? = null)
 const val TRASH = "cestino"
@@ -82,6 +83,9 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
     var screenshots by mutableStateOf<List<Media>>(emptyList())
         private set
     var albums by mutableStateOf<List<Album>>(emptyList())
+    /** Le foto della galleria degli ultimi dodici mesi che ne hanno, un mese per gruppo. */
+    var memories by mutableStateOf<List<List<Media>>>(emptyList())
+        private set
     /** Dove sono state fatte le foto e i video della galleria, dal posto con più elementi. */
     var places by mutableStateOf<List<Album>>(emptyList())
     /** Foto quasi uguali, con la migliore per prima, tranne i gruppi da tenere interi. */
@@ -388,7 +392,10 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
                     rest.filter { it.place.isNotEmpty() }.groupBy { it.place }.map { (name, items) -> Album(PLACE + name, name, items) }
                         .sortedWith(compareByDescending<Album> { it.items.size }.thenBy { it.name })
                 }
-                show(items, screens, rest, withContext(Dispatchers.Default) { MediaStoreRepo.albums(rest) }, spots)
+                val months = withContext(Dispatchers.Default) {
+                    rest.filterNot { it.video }.groupBy { YearMonth.from(MediaStoreRepo.day(it.date)) }.values.take(12)
+                }
+                show(items, screens, rest, withContext(Dispatchers.Default) { MediaStoreRepo.albums(rest) }, spots, months)
                 trash = bin
                 selection = selection.intersect(keys)
                 viewer = viewer?.let { state ->
@@ -411,12 +418,13 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         }
     }
 
-    private fun show(items: List<Media>, screens: List<Media> = emptyList(), rest: List<Media> = emptyList(), folders: List<Album> = emptyList(), spots: List<Album> = emptyList()) {
+    private fun show(items: List<Media>, screens: List<Media> = emptyList(), rest: List<Media> = emptyList(), folders: List<Album> = emptyList(), spots: List<Album> = emptyList(), months: List<List<Media>> = emptyList()) {
         all = items
         screenshots = screens
         gallery = rest
         albums = folders
         places = spots
+        memories = months
     }
 
     private val facts by lazy { Facts(context) }

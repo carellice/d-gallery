@@ -1,6 +1,10 @@
 package app.dgallery
 
+import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import org.junit.Assert.*
@@ -52,6 +56,23 @@ class GalleryTest {
             swipe(center, center.copy(y = center.y + height * 6f), 500)
         }
         compose.onNodeWithText(first).assertDoesNotExist()
+    }
+
+    /** In Album chi entra scorrendo è già al suo posto, senza aspettare una dissolvenza. */
+    @Test fun scrolledFacesAreAlreadyThere() {
+        val context = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().targetContext
+        val face = Bitmap.createBitmap(8, 8, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.RED) }.asImageBitmap()
+        val people = (1L..40).map { Group(Subject(it, false, "Volto $it", face, emptySet()), Album("${Subject.PREFIX}$it", "Volto $it", list)) }
+        compose.setContent {
+            val scope = androidx.compose.runtime.rememberCoroutineScope()
+            Folders(androidx.compose.runtime.remember { Hub(context, scope).apply { groups = people } })
+        }
+        compose.onNodeWithText("Volto 1").assertIsDisplayed()
+        compose.mainClock.autoAdvance = false
+        compose.onNode(hasScrollToIndexAction() and hasAnyChild(hasText("Volto 1"))).performScrollToIndex(29)
+        repeat(3) { compose.mainClock.advanceTimeByFrame() }
+        val shot = compose.onNodeWithText("Volto 30").captureToImage().asAndroidBitmap()
+        assertEquals(Color.RED, shot.getPixel(shot.width / 2, shot.height / 4))
     }
 
     @Test fun doubleTapAndDismiss() {

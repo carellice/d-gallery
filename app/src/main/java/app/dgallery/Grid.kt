@@ -1,5 +1,6 @@
 package app.dgallery
 
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
@@ -22,6 +23,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil3.SingletonImageLoader
 import coil3.compose.AsyncImage
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
@@ -29,7 +31,7 @@ import kotlinx.coroutines.launch
 
 import androidx.compose.foundation.lazy.grid.*
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -37,7 +39,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.time.YearMonth
 
 private fun String.matchesText(q: String) = contains(q.trim(), ignoreCase = true)
 
@@ -69,15 +70,11 @@ private fun Empty(h: Hub) {
 @Composable
 fun Folders(h: Hub) {
     val folders = remember(h.albums, h.query) { h.albums.filter { it.name.matchesText(h.query) } }
-    val groups by produceState<List<List<Media>>?>(null, h.gallery) {
-        val source = h.gallery
-        value = withContext(Dispatchers.Default) {
-            source.filterNot { it.video }.groupBy { YearMonth.from(MediaStoreRepo.day(it.date)) }.values.take(12)
-        }
-    }
-    val memories = groups ?: return
     val subjects = remember(h.groups, h.query) { h.groups.filter { h.query.isBlank() || it.subject.name.matchesText(h.query) } }
     val browsing = h.query.isBlank()
+    val context = LocalContext.current
+    // I ritratti dal server si chiedono tutti insieme all'apertura: scorrendo sono già in memoria.
+    LaunchedEffect(h.groups) { h.groups.forEach { g -> g.portrait(context)?.let { SingletonImageLoader.get(context).enqueue(it) } } }
     if (folders.isEmpty() && subjects.isEmpty() && (!browsing || h.trash.isEmpty() && h.screenshots.isEmpty() && !h.protection.active)) { Empty(h); return }
     LazyVerticalGrid(GridCells.Adaptive(150.dp), contentPadding = PaddingValues(20.dp, 4.dp, 20.dp, gridBottom()),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -99,13 +96,13 @@ fun Folders(h: Hub) {
         if (browsing && h.protection.active) item(key = "Protetta") {
             Quick(Icons.Rounded.Lock, "Protetta", "Chiusa a chiave") { h.navigate(Route(1, VAULT)) }
         }
-        if (browsing && memories.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
+        if (browsing && h.memories.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
             Column(Modifier.padding(top = 8.dp)) {
                 Text("Ricordi", color = DF.Text, style = type.headlineSmall)
                 Text("Un mese alla volta", color = DF.Muted, style = type.bodyMedium)
                 LazyRow(Modifier.padding(top = 14.dp).bleed(), contentPadding = PaddingValues(horizontal = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    itemsIndexed(memories) { i, group ->
-                        Box(Modifier.reveal(i).then(thumbnail(h, group.first())).press { h.viewer = ViewerState(group, 0) }
+                    items(h.memories) { group ->
+                        Box(thumbnail(h, group.first()).press { h.viewer = ViewerState(group, 0) }
                             .width(196.dp).height(224.dp).card()) {
                             Picture(group.first(), Modifier.fillMaxSize())
                             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(.45f to Color.Transparent, 1f to DF.Bg.copy(.94f))))
@@ -126,7 +123,7 @@ fun Folders(h: Hub) {
                     Text(title, color = DF.Text, style = type.headlineSmall)
                     LazyRow(Modifier.padding(top = 14.dp).bleed(), contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                        itemsIndexed(shown, key = { _, it -> it.album.id }) { i, group -> Face(group, Modifier.reveal(i)) { h.navigate(Route(1, group.album.id)) } }
+                        items(shown, key = { it.album.id }) { group -> Face(group) { h.navigate(Route(1, group.album.id)) } }
                     }
                 }
             }
@@ -159,8 +156,8 @@ fun PlacesPage(h: Hub) {
     }
 }
 
-private fun LazyGridScope.cards(h: Hub, albums: List<Album>) = itemsIndexed(albums, key = { _, it -> it.id }) { i, album ->
-    Column(Modifier.animateItem().reveal(i).press { h.navigate(Route(1, album.id)) }.card().padding(8.dp)) {
+private fun LazyGridScope.cards(h: Hub, albums: List<Album>) = items(albums, key = { it.id }) { album ->
+    Column(Modifier.animateItem().press { h.navigate(Route(1, album.id)) }.card().padding(8.dp)) {
         Picture(album.items.first(), Modifier.fillMaxWidth().aspectRatio(1.12f).clip(RoundedCornerShape(19.dp)).background(DF.SurfaceHigher))
         Text(album.name, Modifier.padding(start = 8.dp, end = 8.dp, top = 10.dp), DF.Text, style = type.titleMedium,
             maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -176,13 +173,17 @@ private fun Modifier.bleed() = layout { m, c ->
     layout(c.maxWidth, row.height) { row.place(-edge, 0) }
 }
 
+/** Il ritratto che sta sul server, se sul telefono non c'è. Non si tiene su disco: la foto da cui viene può sparire. */
+private fun Group.portrait(context: Context) = subject.portrait?.takeIf { subject.cover == null }?.let {
+    ImageRequest.Builder(context).data(it).diskCachePolicy(CachePolicy.DISABLED).build()
+}
+
 @Composable
-private fun Face(group: Group, modifier: Modifier, open: () -> Unit) {
-    Column(modifier.press(onClick = open).width(92.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+private fun Face(group: Group, open: () -> Unit) {
+    Column(Modifier.press(onClick = open).width(92.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         val shape = Modifier.size(88.dp).clip(CircleShape).background(DF.SurfaceHigher).border(1.dp, DF.LineStrong, CircleShape)
         val crop = androidx.compose.ui.layout.ContentScale.Crop
-        // Il ritratto del server non si tiene sul telefono: la foto da cui viene può sparire.
-        val portrait = group.subject.portrait?.let { ImageRequest.Builder(LocalContext.current).data(it).diskCachePolicy(CachePolicy.DISABLED).build() }
+        val portrait = group.portrait(LocalContext.current)
         group.subject.cover?.let { Image(it, null, shape, contentScale = crop) }
             ?: if (portrait != null) AsyncImage(portrait, null, shape, contentScale = crop) else Box(shape)
         Text(group.subject.name.ifEmpty { "Dai un nome" }, Modifier.padding(top = 8.dp),
