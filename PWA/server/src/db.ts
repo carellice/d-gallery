@@ -24,21 +24,26 @@ CREATE TABLE IF NOT EXISTS media (
   width INTEGER NOT NULL, height INTEGER NOT NULL, duration INTEGER NOT NULL,
   favorite INTEGER NOT NULL DEFAULT 0, trashedAt INTEGER NOT NULL DEFAULT 0,
   state TEXT NOT NULL DEFAULT 'ok', rev INTEGER NOT NULL,
-  read INTEGER NOT NULL DEFAULT 0, screenshot INTEGER NOT NULL DEFAULT 0);
+  read INTEGER NOT NULL DEFAULT 0, screenshot INTEGER NOT NULL DEFAULT 0, place TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS index_media_hash ON media (hash);
 CREATE INDEX IF NOT EXISTS index_media_rev ON media (rev);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS subject (id INTEGER PRIMARY KEY AUTOINCREMENT, animal INTEGER NOT NULL, name TEXT NOT NULL, sum BLOB NOT NULL);
+CREATE TABLE IF NOT EXISTS face (media INTEGER NOT NULL, subject INTEGER NOT NULL, x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL,
+  PRIMARY KEY (media, subject)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS index_face_subject ON face (subject);
+CREATE TABLE IF NOT EXISTS looked (media INTEGER PRIMARY KEY);
 `
 
 // Columns added after 1.1.0: a library made before gets them when it opens.
-const added = { read: 'INTEGER NOT NULL DEFAULT 0', screenshot: 'INTEGER NOT NULL DEFAULT 0' }
+const added = { read: 'INTEGER NOT NULL DEFAULT 0', screenshot: 'INTEGER NOT NULL DEFAULT 0', place: "TEXT NOT NULL DEFAULT ''" }
 
 export type Row = {
   id: number; hash: string; path: string | null; size: number; mtime: number; video: number; date: number
   width: number; height: number; duration: number; favorite: number; trashedAt: number
   state: 'ok' | 'missing' | 'erased'; rev: number
   /** Which version of media.read() has looked inside the file: 0 is none. */
-  read: number; screenshot: number
+  read: number; screenshot: number; place: string
 }
 
 // --- accounts: every account has its own database, picked per request -------------------------
@@ -95,6 +100,19 @@ function user(): UserData {
 export const root = () => user().root
 export const thumbsDir = () => user().thumbs
 export const currentUserId = () => user().id
+export const database = () => user().db
+
+export function transaction(work: () => void) {
+  const { db } = user()
+  db.exec('BEGIN')
+  try {
+    work()
+    db.exec('COMMIT')
+  } catch (e) {
+    db.exec('ROLLBACK')
+    throw e
+  }
+}
 
 const all = (sql: string, ...values: (string | number)[]) => user().db.prepare(sql).all(...values) as unknown as Row[]
 
@@ -119,17 +137,10 @@ export function update(ids: number[], fields: Fields, quiet = false) {
   const rev = quiet ? null : ++user().rev
   const keys = Object.keys(fields) as (keyof Fields)[]
   const query = db.prepare(`UPDATE media SET ${keys.map((k) => `${k} = ?`).join(', ')}, rev = COALESCE(?, rev) WHERE id = ?`)
-  db.exec('BEGIN')
-  try {
-    for (const id of ids) query.run(...keys.map((k) => fields[k] as string | number | null), rev, id)
-    db.exec('COMMIT')
-  } catch (e) {
-    db.exec('ROLLBACK')
-    throw e
-  }
+  transaction(() => { for (const id of ids) query.run(...keys.map((k) => fields[k] as string | number | null), rev, id) })
 }
 
-export function insert(fields: Omit<Row, 'id' | 'rev' | 'trashedAt' | 'state' | 'read' | 'screenshot'>): number {
+export function insert(fields: Omit<Row, 'id' | 'rev' | 'trashedAt' | 'state' | 'read' | 'screenshot' | 'place'>): number {
   const rev = ++user().rev
   const keys = [...Object.keys(fields), 'rev']
   return Number(user().db.prepare(`INSERT INTO media (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`)

@@ -179,7 +179,7 @@ object Backup {
     // ---------- file originali ----------
 
     /** I byte veri del file: senza questa richiesta Android toglie il luogo dalle foto. */
-    private fun original(m: Media) = if (Build.VERSION.SDK_INT >= 29 && m.uri.authority == MediaStore.AUTHORITY) MediaStore.setRequireOriginal(m.uri) else m.uri
+    internal fun original(m: Media) = if (Build.VERSION.SDK_INT >= 29 && m.uri.authority == MediaStore.AUTHORITY) MediaStore.setRequireOriginal(m.uri) else m.uri
 
     private fun open(context: Context, m: Media): InputStream = checkNotNull(context.contentResolver.openInputStream(original(m)))
 

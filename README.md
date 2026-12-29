@@ -31,9 +31,9 @@ Dopo aver liberato il telefono, gli originali stanno solo sul disco del server: 
 ## Trova una foto
 
 - **Galleria** mostra gli scatti per giorno. Scegli Tutto, Foto o Video. Tocca la griglia o usa due dita per cambiare la dimensione delle miniature.
-- **Album** raccoglie il cestino, gli screenshot, i ricordi degli ultimi dodici mesi con foto, le persone, gli animali e le cartelle.
+- **Album** raccoglie il cestino, gli screenshot, i luoghi, i ricordi degli ultimi dodici mesi con foto, le persone, gli animali e le cartelle.
 - **Preferiti** raccoglie le foto e i video contrassegnati con il cuore.
-- **Cerca** filtra per nome del file, album o mese. Nella pagina Album cerca tra i nomi delle cartelle, delle persone e degli animali.
+- **Cerca** filtra per nome del file, album, luogo o mese. Nella pagina Album cerca tra i nomi delle cartelle, delle persone e degli animali.
 
 Quando la griglia contiene più giorni e supera lo schermo, trascina la maniglia a destra. Durante lo scorrimento appare la data completa.
 
@@ -41,11 +41,17 @@ Quando la griglia contiene più giorni e supera lo schermo, trascina la maniglia
 
 Le schermate catturate si riconoscono da sole, dal nome del file o dalla cartella. Non si mescolano alle foto: escono dalla Galleria e dai ricordi e si trovano tutte in **Album**, nella pagina **Screenshot**. Tra i preferiti restano visibili. Il backup non cambia: se avevi scelto la loro cartella, continua a salvarla.
 
+## Luoghi
+
+In **Album**, la pagina **Luoghi** raggruppa le foto e i video per il posto in cui sono stati fatti: Roma, Saturnia, Parigi. Il posto viene dalla posizione scritta dalla fotocamera nel file, e si vede anche nei dettagli. Il nome si trova con un elenco dentro l’app e dentro il server: le coordinate non vanno a nessun servizio esterno. Foto e video senza posizione restano fuori dalla pagina.
+
 ## Persone e animali
 
 Nella pagina Album tocca **Persone e animali** per attivare il riconoscimento, spento finché non lo scegli. D Gallery cerca i volti e gli animali nelle foto e raggruppa quelli che si somigliano. Chi compare in almeno due foto ha la sua cartella. Aprila e tocca la matita per darle un nome. Se la stessa persona finisce in due gruppi, dai a entrambi lo stesso nome: diventano uno solo.
 
-La ricerca avviene sul telefono, mentre l’app è aperta, e riprende da dove era rimasta. Dei video guarda il primo fotogramma. Ciò che sta solo sul NAS non viene analizzato: restano i volti trovati quando la foto era sul telefono. Gli animali si riconoscono dall’aspetto complessivo, quindi due animali molto simili possono finire insieme. Volti e nomi restano fuori dai backup di Android. Dalle opzioni puoi spegnere il riconoscimento o usare **Cancella volti e nomi**.
+La ricerca avviene sul telefono, mentre l’app è aperta, e riprende da dove era rimasta. Dei video guarda il primo fotogramma. Gli animali si riconoscono dall’aspetto complessivo, quindi due animali molto simili possono finire insieme. Volti e nomi restano fuori dai backup di Android. Dalle opzioni puoi spegnere il riconoscimento o usare **Cancella volti e nomi**.
+
+Se il NAS è collegato, gruppi e nomi stanno lì e sono uguali su tutti i tuoi dispositivi, anche nel browser: un nome dato da una parte compare dappertutto. Basta un telefono con il riconoscimento attivo. In Wi-Fi guarda anche le foto che stanno solo sul NAS, caricate dal browser o da un altro telefono, in una versione ridotta. Al NAS vanno i vettori dei volti, cioè i numeri che dicono chi somiglia a chi, e la loro posizione nella foto. **Cancella volti e nomi** li toglie anche da lì.
 
 ## Modifica una copia
 
@@ -77,4 +83,4 @@ Servono JDK 17 e Android SDK 36. Esegui `./gradlew :app:assembleDebug` e, con un
 
 ## Licenza
 
-[MIT](LICENSE). Il riconoscimento usa [ONNX Runtime](https://onnxruntime.ai) (MIT) e i modelli [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) (MIT), [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface), [YOLOX-nano](https://github.com/Megvii-BaseDetection/YOLOX) e [DINOv2-small](https://huggingface.co/onnx-community/dinov2-small) (Apache 2.0). I font Bricolage Grotesque e Inter sono distribuiti con licenza [SIL OFL 1.1](https://openfontlicense.org).
+[MIT](LICENSE). Il riconoscimento usa [ONNX Runtime](https://onnxruntime.ai) (MIT) e i modelli [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) (MIT), [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface), [YOLOX-nano](https://github.com/Megvii-BaseDetection/YOLOX) e [DINOv2-small](https://huggingface.co/onnx-community/dinov2-small) (Apache 2.0). I nomi dei luoghi vengono da [GeoNames](https://www.geonames.org) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), ridotti da `PWA/tools/luoghi.mjs`. I font Bricolage Grotesque e Inter sono distribuiti con licenza [SIL OFL 1.1](https://openfontlicense.org).

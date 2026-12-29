@@ -23,6 +23,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
 import kotlinx.coroutines.launch
 
 import androidx.compose.foundation.lazy.grid.*
@@ -47,9 +49,10 @@ private fun Empty(h: Hub) {
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         val favorites = h.route.tab == 2 && h.query.isBlank() && h.filter == 0
         val bin = h.route.folder == TRASH && h.query.isBlank() && h.filter == 0
+        val places = h.route.folder == PLACES
         Box(Modifier.reveal(0).graphicsLayer { scaleX = 1f + .05f * breath.value; scaleY = scaleX }.size(104.dp).card(28.dp),
             contentAlignment = Alignment.Center) {
-            Icon(if (favorites) Icons.Rounded.FavoriteBorder else if (bin) Icons.Rounded.DeleteOutline else Icons.Rounded.PhotoLibrary, null, Modifier.size(46.dp), DF.Primary)
+            Icon(if (favorites) Icons.Rounded.FavoriteBorder else if (bin) Icons.Rounded.DeleteOutline else if (places) Icons.Rounded.Place else Icons.Rounded.PhotoLibrary, null, Modifier.size(46.dp), DF.Primary)
         }
         Spacer(Modifier.height(26.dp))
         if (favorites) Headline("Le tue preferite", "preferite", type.headlineMedium, Modifier.reveal(1))
@@ -57,7 +60,7 @@ private fun Empty(h: Hub) {
         else Headline("Nessun elemento", "elemento", type.headlineMedium, Modifier.reveal(1))
         Spacer(Modifier.height(16.dp))
         if (h.filter != 0 || h.query.isNotEmpty()) GoldButton("Mostra tutto", filled = false, dense = true) { h.filter = 0; h.query = "" }
-        else Text(if (favorites) "Tocca il cuore nel visore per ritrovarle qui." else if (bin) "Quello che elimini resta qui per 30 giorni." else "Qui appariranno le foto e i video del dispositivo.",
+        else Text(if (favorites) "Tocca il cuore nel visore per ritrovarle qui." else if (bin) "Quello che elimini resta qui per 30 giorni." else if (places) "Le foto e i video con la posizione appariranno qui." else "Qui appariranno le foto e i video del dispositivo.",
             Modifier.reveal(2), DF.Muted, style = type.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
@@ -84,6 +87,9 @@ fun Folders(h: Hub) {
             }
             if (h.screenshots.isNotEmpty()) item(key = "Screenshot") {
                 Quick(Icons.Rounded.Screenshot, "Screenshot", count(h.screenshots.size, "elemento", "elementi")) { h.navigate(Route(1, SCREENSHOTS)) }
+            }
+            if (h.places.isNotEmpty()) item(key = "Luoghi") {
+                Quick(Icons.Rounded.Place, "Luoghi", count(h.places.size, "posto", "posti")) { h.navigate(Route(1, PLACES)) }
             }
         }
         if (browsing && memories.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
@@ -127,15 +133,32 @@ fun Folders(h: Hub) {
                 if (folders.isNotEmpty()) Text("Cartelle", Modifier.padding(top = 14.dp), DF.Text, style = type.headlineSmall)
             }
         }
-        itemsIndexed(folders, key = { _, it -> it.id }) { i, album ->
-            Column(Modifier.animateItem().reveal(i).press { h.navigate(Route(1, album.id)) }.card().padding(8.dp)) {
-                Picture(album.items.first(), Modifier.fillMaxWidth().aspectRatio(1.12f).clip(RoundedCornerShape(19.dp)).background(DF.SurfaceHigher))
-                Text(album.name, Modifier.padding(start = 8.dp, end = 8.dp, top = 10.dp), DF.Text, style = type.titleMedium,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(count(album.items.size, "elemento", "elementi"), Modifier.padding(start = 8.dp, top = 2.dp, bottom = 6.dp),
-                    DF.Muted, style = type.bodySmall)
-            }
+        cards(h, folders)
+    }
+}
+
+/** Dove sono state fatte le foto e i video. */
+@Composable
+fun PlacesPage(h: Hub) {
+    val places = remember(h.places, h.query) { h.places.filter { it.name.matchesText(h.query) } }
+    if (places.isEmpty()) { Empty(h); return }
+    LazyVerticalGrid(GridCells.Adaptive(150.dp), contentPadding = PaddingValues(20.dp, 4.dp, 20.dp, gridBottom()),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        cards(h, places)
+        item(key = "Fonte", span = { GridItemSpan(maxLineSpan) }) {
+            Text("Nomi dei luoghi: GeoNames, CC BY 4.0", Modifier.padding(top = 10.dp), DF.Muted, style = type.bodySmall,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center)
         }
+    }
+}
+
+private fun LazyGridScope.cards(h: Hub, albums: List<Album>) = itemsIndexed(albums, key = { _, it -> it.id }) { i, album ->
+    Column(Modifier.animateItem().reveal(i).press { h.navigate(Route(1, album.id)) }.card().padding(8.dp)) {
+        Picture(album.items.first(), Modifier.fillMaxWidth().aspectRatio(1.12f).clip(RoundedCornerShape(19.dp)).background(DF.SurfaceHigher))
+        Text(album.name, Modifier.padding(start = 8.dp, end = 8.dp, top = 10.dp), DF.Text, style = type.titleMedium,
+            maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(count(album.items.size, "elemento", "elementi"), Modifier.padding(start = 8.dp, top = 2.dp, bottom = 6.dp),
+            DF.Muted, style = type.bodySmall)
     }
 }
 
@@ -150,7 +173,11 @@ private fun Modifier.bleed() = layout { m, c ->
 private fun Face(group: Group, modifier: Modifier, open: () -> Unit) {
     Column(modifier.press(onClick = open).width(92.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         val shape = Modifier.size(88.dp).clip(CircleShape).background(DF.SurfaceHigher).border(1.dp, DF.LineStrong, CircleShape)
-        group.subject.cover?.let { Image(it, null, shape, contentScale = androidx.compose.ui.layout.ContentScale.Crop) } ?: Box(shape)
+        val crop = androidx.compose.ui.layout.ContentScale.Crop
+        // Il ritratto del server non si tiene sul telefono: la foto da cui viene può sparire.
+        val portrait = group.subject.portrait?.let { ImageRequest.Builder(LocalContext.current).data(it).diskCachePolicy(CachePolicy.DISABLED).build() }
+        group.subject.cover?.let { Image(it, null, shape, contentScale = crop) }
+            ?: if (portrait != null) AsyncImage(portrait, null, shape, contentScale = crop) else Box(shape)
         Text(group.subject.name.ifEmpty { "Dai un nome" }, Modifier.padding(top = 8.dp),
             if (group.subject.name.isEmpty()) DF.Primary else DF.Text, style = type.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text(count(group.album.items.size, "elemento", "elementi"), color = DF.Muted, style = type.bodySmall, maxLines = 1)
@@ -203,7 +230,7 @@ internal fun timeline(source: List<Media>, favorites: Set<String>?, q: String, k
             date = MediaStoreRepo.dayLabel(m.date)
             if (q.isNotBlank()) month = MediaStoreRepo.monthLabel(m.date)
         }
-        if (q.isBlank() || m.name.matchesText(q) || m.bucket.matchesText(q) || month.matchesText(q) || date.matchesText(q)) list.add(m)
+        if (q.isBlank() || m.name.matchesText(q) || m.bucket.matchesText(q) || m.place.matchesText(q) || month.matchesText(q) || date.matchesText(q)) list.add(m)
     }
     if (start < list.size) sections.add(Section(date, start, list.size - start))
     return Page(list, sections)

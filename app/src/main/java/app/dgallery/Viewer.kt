@@ -222,6 +222,7 @@ fun Viewer(h: Hub, state: ViewerState) {
                 }
             }
             Detail(Icons.Rounded.Badge, "Nome", current.name)
+            if (current.place.isNotEmpty()) Detail(Icons.Rounded.Place, "Luogo", current.place)
             Detail(Icons.Rounded.Folder, "Album", current.bucket)
             Detail(Icons.Rounded.Event, "Data",
                 java.text.SimpleDateFormat("d MMMM yyyy · HH:mm", java.util.Locale.ITALIAN).format(current.date))

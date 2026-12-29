@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { api, ApiError } from './api.ts'
-import { monthLabel, dayKey, dayLabel, type Item, type State } from '../../../shared/media.ts'
+import { monthLabel, dayKey, dayLabel, type Faces, type Item, type State } from '../../../shared/media.ts'
 
 // The Hub of the Android app (Hub.kt): the library, what is open on screen, the actions.
 // The library comes from the server (GET /api/state, then only the changes) and a copy stays in the
@@ -8,9 +8,13 @@ import { monthLabel, dayKey, dayLabel, type Item, type State } from '../../../sh
 
 export type Route = { tab: number; folder: string | null }
 /** Pages of the Album tab that are not a folder: the slash keeps them apart from a folder with the same name. */
-export const TRASH = '/cestino', SCREENSHOTS = '/screenshot'
+export const TRASH = '/cestino', SCREENSHOTS = '/screenshot', PLACES = '/luoghi'
+/** One place, one person: the name or the id follows. */
+const PLACE = `${PLACES}/`, PERSON = '/persona/'
 export const NO_ALBUM = 'Senza album'
 export type Album = { name: string; items: Item[] }
+/** A person or an animal, recognized by a phone (the server keeps the groups). [cover] is the photo that shows them best. */
+export type Person = Album & { id: number; animal: boolean; cover: number }
 
 type Store = {
   /** undefined while checking, null when nobody is logged in. */
@@ -24,6 +28,8 @@ type Store = {
   screenshots: Item[]
   trash: Item[]
   albums: Album[]
+  places: Album[]
+  people: Person[]
   loaded: boolean
   offline: boolean
   scanning: boolean
@@ -41,6 +47,8 @@ type Store = {
   slides: { name: string; items: Item[] } | null
   options: boolean
   confirm: { title: string; text: string; button: string; run: () => void } | null
+  /** Who is being given a name. */
+  naming: Person | null
   intro: boolean
   /** Files being sent: how many are done, how many in all, and the part of the bytes sent. */
   uploading: { done: number; total: number; part: number } | null
@@ -58,10 +66,10 @@ export function write(key: string, value: string) {
 }
 
 let store: Store = {
-  session: undefined, invite: false, version: '', library: [], all: [], screenshots: [], trash: [], albums: [], loaded: false, offline: false, scanning: false,
+  session: undefined, invite: false, version: '', library: [], all: [], screenshots: [], trash: [], albums: [], places: [], people: [], loaded: false, offline: false, scanning: false,
   folder: '', free: 0, route: { tab: 0, folder: null }, filter: 0, query: '', searching: false,
   columns: Math.min(6, Math.max(2, Number(read('columns') ?? 3) || 3)), selection: new Set(), viewer: null, closing: false, slides: null,
-  options: false, confirm: null, intro: read('introSeen') == null, uploading: null, toast: null, update: null,
+  options: false, confirm: null, naming: null, intro: read('introSeen') == null, uploading: null, toast: null, update: null,
 }
 const listeners = new Set<() => void>()
 
@@ -100,12 +108,44 @@ export function albumsOf(all: Item[]): Album[] {
 export function itemsOf(s: Store, { tab, folder }: Route): Item[] {
   if (folder === TRASH) return s.trash
   if (folder === SCREENSHOTS) return s.screenshots
+  if (folder?.startsWith(PLACE)) return s.places.find((a) => a.name === folder.slice(PLACE.length))?.items ?? NOTHING
+  if (folder?.startsWith(PERSON)) return personOf(s, folder)?.items ?? NOTHING
   if (folder != null) return s.albums.find((a) => a.name === folder)?.items ?? NOTHING
   return tab === 2 ? s.library : s.all
 }
 const NOTHING: Item[] = []
 
-export const titleOf = (folder: string) => ({ [TRASH]: 'Cestino', [SCREENSHOTS]: 'Screenshot' })[folder] ?? folder
+export const personOf = (s: Store, folder: string | null) => (folder?.startsWith(PERSON) ? s.people.find((p) => p.id === Number(folder.slice(PERSON.length))) : undefined)
+export const placeFolder = (name: string) => PLACE + name
+export const personFolder = (id: number) => PERSON + id
+
+export function titleOf(s: Store, folder: string): string {
+  if (folder.startsWith(PLACE)) return folder.slice(PLACE.length)
+  if (folder.startsWith(PERSON)) return personOf(s, folder)?.name || 'Senza nome'
+  return { [TRASH]: 'Cestino', [SCREENSHOTS]: 'Screenshot', [PLACES]: 'Luoghi' }[folder] ?? folder
+}
+
+/** The places, the fullest first. */
+function placesOf(all: Item[]): Album[] {
+  const groups = new Map<string, Item[]>()
+  for (const i of all) {
+    if (!i.place) continue
+    const group = groups.get(i.place)
+    if (group) group.push(i)
+    else groups.set(i.place, [i])
+  }
+  return [...groups].map(([name, items]) => ({ name, items })).sort((a, b) => b.items.length - a.items.length || a.name.localeCompare(b.name))
+}
+
+let subjects: Faces['subjects'] = []
+let facesRevision = ''
+
+/** Who has a name first, then who appears more. */
+function peopleOf(): Person[] {
+  return subjects.map((p) => ({ ...p, items: p.items.map((id) => items.get(id)).filter((i): i is Item => i != null && !i.trashedAt) }))
+    .filter((p) => p.items.length >= (p.name ? 1 : 2))
+    .sort((a, b) => Number(!a.name) - Number(!b.name) || b.items.length - a.items.length)
+}
 
 function rebuild(extra: Partial<Store> = {}) {
   const sorted = [...items.values()].sort((a, b) => b.date - a.date || b.id - a.id)
@@ -118,7 +158,7 @@ function rebuild(extra: Partial<Store> = {}) {
   const left = viewer?.items.map((i) => items.get(i.id)).filter((i): i is Item => i != null && Boolean(i.trashedAt) === Boolean(wasTrash))
   const same = left?.findIndex((i) => i.id === viewer!.items[viewer!.index].id) ?? -1
   set({
-    library, all, screenshots: library.filter((i) => i.screenshot), trash, albums: albumsOf(all), loaded: true,
+    library, all, screenshots: library.filter((i) => i.screenshot), trash, albums: albumsOf(all), places: placesOf(all), people: peopleOf(), loaded: true,
     viewer: viewer && left?.length ? { items: left, index: same >= 0 ? same : Math.min(viewer.index, left.length - 1) } : null,
     selection: selection.size ? new Set([...selection].filter((id) => items.has(id))) : selection,
     ...extra,
@@ -171,6 +211,12 @@ export function refresh(): Promise<void> {
           rebuild(base)
           void saveCache()
         } else set(base)
+        if (state.faces !== facesRevision) {
+          const found = await api<Faces>('/api/faces')
+          subjects = found.subjects
+          facesRevision = found.revision
+          set({ people: peopleOf() })
+        }
       } catch (e) {
         if (e instanceof ApiError && e.status !== 401) set({ offline: true })
       }
@@ -182,9 +228,10 @@ export function refresh(): Promise<void> {
 /** Logged in, or out: nothing of the previous account stays in memory. */
 export function setSession(username: string | null) {
   items = new Map()
-  revision = ''
+  subjects = []
+  revision = facesRevision = ''
   if (username) write('user', username)
-  set({ session: username ? { username } : null, library: [], all: [], screenshots: [], trash: [], albums: [], loaded: false, viewer: null, closing: false, slides: null, options: false, selection: new Set(), route: { tab: 0, folder: null }, searching: false, query: '', filter: 0 })
+  set({ session: username ? { username } : null, library: [], all: [], screenshots: [], trash: [], albums: [], places: [], people: [], naming: null, loaded: false, viewer: null, closing: false, slides: null, options: false, selection: new Set(), route: { tab: 0, folder: null }, searching: false, query: '', filter: 0 })
 }
 
 /** The browser keeps no copy of the library after the user logs out. */
@@ -199,11 +246,12 @@ export function navigate(route: Route) {
 }
 
 export const canGoBack = (s: Store) =>
-  s.confirm != null || s.options || s.slides != null || (s.viewer != null && !s.closing) || s.selection.size > 0 || s.searching || s.route.folder != null || s.route.tab !== 0
+  s.confirm != null || s.naming != null || s.options || s.slides != null || (s.viewer != null && !s.closing) || s.selection.size > 0 || s.searching || s.route.folder != null || s.route.tab !== 0
 
 export function back() {
   const s = store
   if (s.confirm) set({ confirm: null })
+  else if (s.naming) set({ naming: null })
   else if (s.options) set({ options: false })
   else if (s.slides) {
     // The player closes its own panels first (galleryBack in slides/js/ui.js).
@@ -214,7 +262,7 @@ export function back() {
   else if (s.viewer) set({ closing: true })
   else if (s.selection.size) set({ selection: new Set() })
   else if (s.searching) set({ searching: false, query: '' })
-  else if (s.route.folder != null) navigate({ tab: 1, folder: null })
+  else if (s.route.folder != null) navigate({ tab: 1, folder: s.route.folder.startsWith(PLACE) ? PLACES : null })
   else navigate({ tab: 0, folder: null })
 }
 
@@ -314,6 +362,26 @@ export function erase(list: Item[]) {
   } })
 }
 
+/** Two groups with the same name become one: the page that was open follows it. */
+export async function rename(person: Person, name: string) {
+  set({ naming: null })
+  try {
+    const { id } = await api<{ id: number }>(`/api/faces/${person.id}/name`, { method: 'POST', json: { name } })
+    await refresh()
+    if (id === person.id) return
+    toast(`Unito a ${name.trim()}`)
+    if (store.route.folder === personFolder(person.id)) navigate({ tab: 1, folder: personFolder(id) })
+  } catch (e) { toast((e as Error).message) }
+}
+
+export function forgetFaces() {
+  set({ confirm: {
+    title: 'Cancellare volti e nomi?', button: 'Cancella',
+    text: 'I gruppi e i nomi spariscono dal server e da tutti i dispositivi. Le foto restano dove sono. I telefoni con il riconoscimento acceso ricominceranno da capo.',
+    run: () => { void api('/api/faces/clear', { method: 'POST' }).then(refresh).then(() => toast('Volti e nomi cancellati'), (e: Error) => toast(e.message)) },
+  } })
+}
+
 // --- timeline (Grid.kt timeline) ---------------------------------------------------------------------
 
 export type Section = { label: string; start: number; count: number }
@@ -339,7 +407,7 @@ export function timeline(source: Item[], favorites: boolean, query: string, kind
       label = dayLabel(i.date)
       if (q) month = monthLabel(i.date)
     }
-    if (!q || has(i.name) || has(albumOf(i)) || has(month) || has(label)) list.push(i)
+    if (!q || has(i.name) || has(albumOf(i)) || has(i.place ?? '') || has(month) || has(label)) list.push(i)
   }
   close()
   return { list, sections }
@@ -349,6 +417,7 @@ export function timeline(source: Item[], favorites: boolean, query: string, kind
 
 const v = (i: Item) => i.hash.slice(0, 12)
 export const thumbUrl = (i: Item) => `/api/media/${i.id}/thumb?v=${v(i)}`
+export const portraitUrl = (p: Person) => `/api/faces/${p.id}/cover/${p.cover}`
 export const fileUrl = (i: Item) => `/api/media/${i.id}/file?v=${v(i)}`
 /** Screen sized. An animated GIF only moves in the original. */
 export const previewUrl = (i: Item, large = false) => (i.mime === 'image/gif' ? fileUrl(i) : `/api/media/${i.id}/preview?v=${v(i)}${large ? '&large=1' : ''}`)

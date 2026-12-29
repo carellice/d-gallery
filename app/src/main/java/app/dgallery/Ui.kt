@@ -376,7 +376,9 @@ fun Options(h: Hub, settings: () -> Unit, request: () -> Unit, allowBackup: () -
                 Divider()
             }
             OptionRow(Icons.Rounded.Face, "Persone e animali: " + if (h.recognize) "attivo" else "spento",
-                if (h.recognize) "Tocca per spegnere. Gruppi e nomi restano salvati." else "Tocca per raggruppare le foto per volto, tutto sul telefono.") { h.toggleRecognize() }
+                if (h.recognize) "Tocca per spegnere. Gruppi e nomi restano salvati."
+                else if (h.server.config != null) "Tocca per far cercare anche a questo telefono. I gruppi stanno sul tuo NAS, uguali su tutti i dispositivi."
+                else "Tocca per raggruppare le foto per volto, tutto sul telefono.") { h.toggleRecognize() }
             Divider()
             OptionRow(Icons.Rounded.DeleteOutline, "Cancella volti e nomi") { h.infoOpen = false; h.forgetting = true }
             Divider()

@@ -9,6 +9,7 @@ import { gzip } from 'node:zlib'
 import type { State } from '../../shared/media.ts'
 import * as data from './db.ts'
 import * as accounts from './accounts.ts'
+import * as faces from './faces.ts'
 import * as media from './media.ts'
 
 const PORT = Number(process.env.PORT ?? 8080)
@@ -218,7 +219,7 @@ route('GET', '/api/state', async (req, res, _p, url) => {
   const state: State = {
     revision: data.revision(), reset: changed == null, items: rows.filter((r) => r.state === 'ok').map(media.item),
     gone: changed ? rows.filter((r) => r.state !== 'ok').map((r) => r.id) : [],
-    scanning: media.scanning(), folder: folderName(), free: bavail * bsize,
+    scanning: media.scanning(), folder: folderName(), free: bavail * bsize, faces: faces.revision(),
   }
   if (state.items.length < 50 || !/\bgzip\b/.test(String(req.headers['accept-encoding'] ?? ''))) return json(res, 200, state)
   const body = await zip(JSON.stringify(state))
@@ -298,6 +299,49 @@ route('GET', '/api/media/:id/file', (req, res, [id], url) => {
   if (!file) throw new HttpError(404, 'Il file non è più sul server')
   if (url.searchParams.has('download')) res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(basename(file))}`)
   sendFile(req, res, file, FOREVER, media.types[extname(file).toLowerCase()])
+})
+
+// --- people and animals ----------------------------------------------------------------------------
+
+/** With ?phone also what a phone needs to go on by itself: how each group looks, and the photos already looked at. */
+route('GET', '/api/faces', (_req, res, _p, url) => json(res, 200, faces.list(url.searchParams.has('phone'))))
+
+/** What a phone found in some photos, [{ id, faces: [{ animal, name, box, vector }] }]. */
+route('POST', '/api/faces', async (req, res) => {
+  const photos = faces.parse((await readJson<{ photos?: unknown }>(req)).photos)
+  if (!photos) throw new HttpError(400, 'Richiesta non valida')
+  faces.add(photos)
+  json(res, 200, { revision: faces.revision() })
+})
+
+route('POST', '/api/faces/clear', (_req, res) => {
+  faces.clear()
+  json(res, 200, { revision: faces.revision() })
+})
+
+route('POST', '/api/faces/:id/name', async (req, res, [id]) => {
+  const stays = faces.rename(Number(id), faces.nameOf((await readJson<{ name?: unknown }>(req)).name))
+  if (stays == null) throw new HttpError(404, 'Non c’è più: aggiorna la pagina')
+  json(res, 200, { id: stays })
+})
+
+const portraits = new Map<string, Buffer>()
+
+/** Never kept by the browser: the photo it comes from may be deleted, or hidden, at any time. */
+route('GET', '/api/faces/:id/cover/:media', async (_req, res, [id, photo]) => {
+  const row = rowOf(photo)
+  const box = faces.boxOf(Number(id), row.id)
+  if (!box) throw new HttpError(404, 'Elemento non trovato')
+  const key = `${data.currentUserId()}/${row.hash}/${box.join()}`
+  let body = portraits.get(key)
+  if (!body) {
+    const made = await media.portrait(row, box)
+    if (!made) throw new HttpError(404, 'Miniatura non disponibile')
+    if (portraits.size >= 300) portraits.delete(portraits.keys().next().value!)
+    portraits.set(key, body = made)
+  }
+  res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': body.length, 'Cache-Control': 'no-store' })
+  res.end(body)
 })
 
 /** The name of the account folder as the user sees it on the server (shown in the options). */

@@ -32,7 +32,8 @@ Native sources: `app/src/main/java/app/dgallery/`. Web files: `PWA/web/src/`.
 | Options | Ui.kt `Options` | `screens/Options.tsx` + account, upload, rescan | verified |
 | Toast, dialogs, sheets, aurora background | Ui.kt | `components/` | verified |
 | Photo and video editor | Editor.kt, Export.kt | | omitted |
-| People and animals | Faces.kt | | omitted |
+| People and animals: rows in Album, page, names | Grid.kt `Face`, Screens.kt `NameDialog` | `screens/Folders.tsx`, `App.tsx` `NameForm` | verified; the phones look for the faces, `server/src/faces.ts` keeps the groups |
+| Places | Grid.kt `PlacesPage`, Places.kt | `screens/Folders.tsx` `Places`, `server/src/places.ts` | verified |
 
 ## Android app on the server (4.0.0)
 

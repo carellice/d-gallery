@@ -33,6 +33,8 @@ data class Media(
     /** Sta solo sul NAS: [uri] è l'indirizzo dell'originale sul server. */
     val remote: Boolean = false,
     val screenshot: Boolean = false,
+    /** Dove è stata fatta, "" se non si sa. */
+    val place: String = "",
 ) {
     /** Per le griglie e per lo schermo intero: dal NAS arrivano versioni leggere, non l'originale. */
     val tile: Uri get() = version("thumb")

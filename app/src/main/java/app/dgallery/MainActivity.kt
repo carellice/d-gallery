@@ -116,11 +116,14 @@ private fun Gallery(h: Hub, refresh: () -> Unit) {
     }
     val request = {
         permission.launch(when {
-            Build.VERSION.SDK_INT >= 34 -> arrayOf(READ_MEDIA_IMAGES, READ_MEDIA_VIDEO, READ_MEDIA_VISUAL_USER_SELECTED)
-            Build.VERSION.SDK_INT >= 33 -> arrayOf(READ_MEDIA_IMAGES, READ_MEDIA_VIDEO)
+            Build.VERSION.SDK_INT >= 34 -> arrayOf(READ_MEDIA_IMAGES, READ_MEDIA_VIDEO, READ_MEDIA_VISUAL_USER_SELECTED, ACCESS_MEDIA_LOCATION)
+            Build.VERSION.SDK_INT >= 33 -> arrayOf(READ_MEDIA_IMAGES, READ_MEDIA_VIDEO, ACCESS_MEDIA_LOCATION)
+            Build.VERSION.SDK_INT >= 29 -> arrayOf(READ_EXTERNAL_STORAGE, ACCESS_MEDIA_LOCATION)
             else -> arrayOf(READ_EXTERNAL_STORAGE)
         })
     }
+    // Chi ha già dato le foto a una versione precedente: per il luogo Android non chiede altro, è dello stesso gruppo.
+    LaunchedEffect(h.granted) { if (h.granted && !h.partial && !Access.originals(activity)) permission.launch(arrayOf(ACCESS_MEDIA_LOCATION)) }
     BackHandler(h.viewer != null || h.route != Route() || h.selection.isNotEmpty() || h.searching) { h.back() }
     DueffeTheme {
         Surface(Modifier.fillMaxSize(), color = DF.Bg) {
@@ -145,7 +148,7 @@ private fun Gallery(h: Hub, refresh: () -> Unit) {
                 if (h.forgetting) Dialog({ h.forgetting = false }) {
                     Column(Modifier.widthIn(max = 420.dp).card().padding(22.dp)) {
                         Text("Cancellare volti e nomi?", color = DF.Text, style = type.headlineSmall)
-                        Text("Spariscono i gruppi e i nomi che hai dato, e il riconoscimento si spegne. Le foto non si toccano.",
+                        Text("Spariscono i gruppi e i nomi che hai dato" + (if (h.server.config != null) ", anche dal NAS e dagli altri dispositivi" else "") + ", e il riconoscimento si spegne. Le foto non si toccano.",
                             Modifier.padding(top = 8.dp), DF.Muted, style = type.bodyMedium)
                         Row(Modifier.padding(top = 22.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             GoldButton("Annulla", Modifier.weight(1f), filled = false) { h.forgetting = false }

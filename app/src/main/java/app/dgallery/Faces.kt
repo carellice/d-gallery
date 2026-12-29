@@ -13,8 +13,11 @@ import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
+import android.util.Base64
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
@@ -23,14 +26,21 @@ import java.nio.FloatBuffer
 import kotlin.math.exp
 import kotlin.math.sqrt
 
-/** Una persona o un animale riconosciuto, con le chiavi delle foto in cui compare. */
-data class Subject(val id: Long, val animal: Boolean, val name: String, val cover: ImageBitmap?, val keys: Set<String>) {
+/**
+ * Una persona o un animale riconosciuto, con le chiavi delle foto in cui compare. Quelli che il server tiene uguali
+ * per tutti i dispositivi hanno un [id] negativo, gli id delle foto sul server in [items] e il ritratto a [portrait].
+ */
+data class Subject(val id: Long, val animal: Boolean, val name: String, val cover: ImageBitmap?, val keys: Set<String>,
+    val items: List<Long> = emptyList(), val portrait: String? = null) {
     val folder get() = "$PREFIX$id"
     companion object { const val PREFIX = "soggetto:" }
 }
 
 /** Un volto (o un animale) trovato in una foto: [vector] ha lunghezza 1 e somiglia a quelli dello stesso soggetto. */
 class Found(val animal: Boolean, val box: RectF, val vector: FloatArray)
+
+/** Un volto come si manda al server. [box]: sinistra, alto, larghezza e altezza, da 0 a 1 della foto. */
+class Seen(val animal: Boolean, val name: String, val box: FloatArray, val vector: FloatArray)
 
 /** Quanto due vettori si somigliano, da -1 a 1. */
 internal fun likeness(a: FloatArray, b: FloatArray): Float {
@@ -48,6 +58,8 @@ internal fun unit(v: FloatArray): FloatArray {
 internal class Groups(private val animal: Boolean) {
     private val sums = LinkedHashMap<Long, FloatArray>()
 
+    val all: Map<Long, FloatArray> get() = sums
+
     fun add(id: Long, vector: FloatArray) {
         val sum = sums.getOrPut(id) { FloatArray(vector.size) }
         for (i in vector.indices) sum[i] += vector[i]
@@ -55,13 +67,41 @@ internal class Groups(private val animal: Boolean) {
 
     /** [taken]: i soggetti già presenti nella stessa foto. Nessuno compare due volte nello stesso scatto. */
     fun nearest(vector: FloatArray, taken: Set<Long>): Long? = sums.entries.filter { it.key !in taken }
-        .map { it.key to likeness(unit(it.value), vector) }.maxByOrNull { it.second }
+        .map { it.key to likeness(it.value, vector) / sqrt(likeness(it.value, it.value)).coerceAtLeast(1e-9f) }.maxByOrNull { it.second }
         ?.takeIf { it.second >= if (animal) ANIMAL else PERSON }?.first
 
     companion object {
         /** Soglia di SFace indicata da OpenCV (0,363), un po' più severa: meglio due gruppi da unire che due persone insieme. */
         const val PERSON = .42f
         const val ANIMAL = .6f
+    }
+}
+
+/** Chi c'è nella libreria secondo il server (Faces in PWA/shared/media.ts). [looked]: le foto in cui non serve più cercare. */
+class People(val revision: String, val subjects: List<Known>, val looked: Set<Long>) {
+    /** [sum] dice che aspetto ha, [cover] è la foto in cui si vede meglio. */
+    class Known(val id: Long, val animal: Boolean, val name: String, val cover: Long, val items: List<Long>, val sum: FloatArray)
+
+    /** Chi è, tra questi, il gruppo [mine] del telefono: lo stesso nome o, se uno dei due non ne ha, lo stesso aspetto. */
+    internal fun match(mine: Subject, sum: FloatArray, groups: Groups): Known? =
+        subjects.find { it.animal == mine.animal && mine.name.isNotEmpty() && it.name.equals(mine.name, ignoreCase = true) }
+            ?: groups.nearest(unit(sum), if (mine.name.isEmpty()) emptySet() else subjects.filter { it.name.isNotEmpty() }.mapTo(HashSet()) { it.id })
+                ?.let { id -> subjects.find { it.id == id } }
+
+    internal fun groups(animal: Boolean) = Groups(animal).also { g -> subjects.forEach { if (it.animal == animal) g.add(it.id, it.sum) } }
+
+    companion object {
+        fun parse(text: String): People {
+            val json = JSONObject(text)
+            fun longs(a: JSONArray) = List(a.length()) { a.getLong(it) }
+            return People(json.getString("revision"), json.getJSONArray("subjects").let { a -> List(a.length()) { a.getJSONObject(it) } }.map {
+                Known(it.getLong("id"), it.getBoolean("animal"), it.getString("name"), it.getLong("cover"), longs(it.getJSONArray("items")), unpack(it.getString("sum")))
+            }, longs(json.getJSONArray("looked")).toHashSet())
+        }
+
+        /** I vettori viaggiano come numeri a 32 bit, prima il byte meno importante, in base64. */
+        fun pack(v: FloatArray): String = Base64.encodeToString(ByteBuffer.allocate(v.size * 4).order(ByteOrder.LITTLE_ENDIAN).also { it.asFloatBuffer().put(v) }.array(), Base64.NO_WRAP)
+        fun unpack(s: String): FloatArray = Base64.decode(s, Base64.NO_WRAP).let { b -> FloatArray(b.size / 4).also { ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).asFloatBuffer().get(it) } }
     }
 }
 
@@ -226,16 +266,22 @@ class Detector(context: Context) : AutoCloseable {
 
 /** Volti e nomi, in un archivio che non entra nei backup di Android: sono dati biometrici. */
 class FaceStore(context: Context, path: String? = File(context.noBackupFilesDir, "volti.db").path) :
-    SQLiteOpenHelper(context, path, null, 1) {
+    SQLiteOpenHelper(context, path, null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE scanned(media TEXT PRIMARY KEY)")
         db.execSQL("CREATE TABLE subject(id INTEGER PRIMARY KEY AUTOINCREMENT, animal INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '', cover BLOB NOT NULL)")
-        db.execSQL("CREATE TABLE face(media TEXT NOT NULL, subject INTEGER NOT NULL, vector BLOB NOT NULL)")
+        db.execSQL("CREATE TABLE face(media TEXT NOT NULL, subject INTEGER NOT NULL, vector BLOB NOT NULL, box BLOB)")
         db.execSQL("CREATE INDEX face_subject ON face(subject)")
+        db.execSQL("CREATE INDEX face_media ON face(media)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
+        db.execSQL("ALTER TABLE face ADD COLUMN box BLOB")
+        db.execSQL("CREATE INDEX face_media ON face(media)")
+        // Dove sta il volto prima non si salvava: quelle foto si riguardano, gruppi e nomi restano.
+        db.execSQL("DELETE FROM scanned WHERE media IN (SELECT media FROM face)")
+    }
 
     fun scanned(): Set<String> = readableDatabase.rawQuery("SELECT media FROM scanned", null).use { c ->
         buildSet { while (c.moveToNext()) add(c.getString(0)) }
@@ -253,7 +299,23 @@ class FaceStore(context: Context, path: String? = File(context.noBackupFilesDir,
         db.beginTransaction()
         try {
             val taken = HashSet<Long>()
-            for (f in found) {
+            val place = { f: Found -> photo!!.let { p -> bytes(floatArrayOf(f.box.left / p.width, f.box.top / p.height, f.box.right / p.width, f.box.bottom / p.height).also { b ->
+                for (i in b.indices) b[i] = b[i].coerceIn(0f, 1f)
+                b[2] -= b[0]; b[3] -= b[1]
+            }) } }
+            // Volti di una versione precedente, senza il riquadro: restano della persona a cui erano stati dati.
+            val old = db.rawQuery("SELECT rowid, subject, vector FROM face WHERE media = ?", arrayOf(media)).use { c ->
+                buildList { while (c.moveToNext()) add(Triple(c.getLong(0), c.getLong(1), floats(c.getBlob(2)))) }.toMutableList()
+            }
+            val fresh = found.filter { f ->
+                val same = old.find { it.third.size == f.vector.size && likeness(it.third, f.vector) > .9f } ?: return@filter true
+                old -= same
+                taken += same.second
+                db.execSQL("UPDATE face SET box = ? WHERE rowid = ?", arrayOf(place(f), same.first))
+                false
+            }
+            old.forEach { db.execSQL("DELETE FROM face WHERE rowid = ?", arrayOf(it.first)) }
+            for (f in fresh) {
                 val groups = if (f.animal) animals else people
                 val id = groups.nearest(f.vector, taken) ?: db.compileStatement("INSERT INTO subject(animal, cover) VALUES(?, ?)").use {
                     it.bindLong(1, if (f.animal) 1 else 0)
@@ -263,8 +325,8 @@ class FaceStore(context: Context, path: String? = File(context.noBackupFilesDir,
                     it.executeInsert()
                 }
                 taken += id
-                db.compileStatement("INSERT INTO face(media, subject, vector) VALUES(?, ?, ?)").use {
-                    it.bindString(1, media); it.bindLong(2, id); it.bindBlob(3, bytes(f.vector)); it.executeInsert()
+                db.compileStatement("INSERT INTO face(media, subject, vector, box) VALUES(?, ?, ?, ?)").use {
+                    it.bindString(1, media); it.bindLong(2, id); it.bindBlob(3, bytes(f.vector)); it.bindBlob(4, place(f)); it.executeInsert()
                 }
                 assigned += Triple(groups, id, f.vector)
             }
@@ -274,7 +336,14 @@ class FaceStore(context: Context, path: String? = File(context.noBackupFilesDir,
         assigned.forEach { (groups, id, vector) -> groups.add(id, vector) }
     }
 
-    fun subjects(): List<Subject> {
+    /** I volti di una foto già vista, per il server. */
+    fun seen(media: String): List<Seen> = readableDatabase.rawQuery(
+        "SELECT s.animal, s.name, f.box, f.vector FROM face f JOIN subject s ON s.id = f.subject WHERE f.media = ? AND f.box IS NOT NULL", arrayOf(media)).use { c ->
+        buildList { while (c.moveToNext()) add(Seen(c.getInt(0) == 1, c.getString(1), floats(c.getBlob(2)), floats(c.getBlob(3)))) }
+    }
+
+    /** [all]: anche chi si è visto in una foto sola. */
+    fun subjects(all: Boolean = false): List<Subject> {
         val keys = HashMap<Long, HashSet<String>>()
         readableDatabase.rawQuery("SELECT subject, media FROM face", null).use { c ->
             while (c.moveToNext()) keys.getOrPut(c.getLong(0)) { HashSet() }.add(c.getString(1))
@@ -284,7 +353,7 @@ class FaceStore(context: Context, path: String? = File(context.noBackupFilesDir,
                 while (c.moveToNext()) {
                     val media = keys[c.getLong(0)] ?: continue
                     // Con una foto sola è quasi sempre un passante: compare quando ce n'è un'altra, o se ha un nome.
-                    if (media.size < 2 && c.getString(2).isEmpty()) continue
+                    if (!all && media.size < 2 && c.getString(2).isEmpty()) continue
                     val cover = c.getBlob(3)
                     add(Subject(c.getLong(0), c.getInt(1) == 1, c.getString(2),
                         BitmapFactory.decodeByteArray(cover, 0, cover.size)?.asImageBitmap(), media))

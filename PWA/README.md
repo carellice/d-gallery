@@ -62,6 +62,10 @@ Il server rilegge la cartella all'avvio e ogni ora; per farlo subito, Opzioni �
 - Il **cestino** tiene foto e video per 30 giorni.
 - Gli **screenshot** si riconoscono da soli (nome, cartella o ciò che scrive l'iPhone) e stanno in una pagina loro, in Album, fuori
   dalla galleria.
+- **Persone e animali** li riconosce l'app Android, con *Persone e animali* attivo; il server tiene gruppi e nomi uguali
+  per tutti i dispositivi. Dal browser si vedono in Album e si possono rinominare. Serve l'app 4.2.0 o successiva.
+- **Luoghi**, in Album, raggruppa foto e video per il posto in cui sono stati fatti. Il nome viene da un elenco sul
+  server ([GeoNames](https://www.geonames.org), CC BY 4.0): nessuna posizione esce da casa.
 - I video si vedono come sono, senza conversione: se il browser non conosce il formato, si scaricano.
 - Se il disco delle foto non è collegato, la libreria resta com'è e il server rifiuta gli invii.
 
@@ -84,7 +88,8 @@ La copia riguarda account e libreria, **non** foto e video.
 
 ## Differenze dall'app Android
 
-- L'editor (ritaglio, rotazione, taglio dei video) e **Persone e animali** ci sono solo nell'app Android.
+- L'editor (ritaglio, rotazione, taglio dei video) c'è solo nell'app Android.
+- La ricerca di volti e animali la fa solo l'app Android; la PWA mostra ciò che ha trovato.
 - Il backup automatico lo fa solo l'app Android: un browser non può leggere le foto del telefono da solo.
 - Senza rete la PWA mostra la libreria e le immagini già viste.
 
@@ -93,6 +98,7 @@ La copia riguarda account e libreria, **non** foto e video.
 - `shared/`: modello, date e testi (TypeScript, usato da server e web).
 - `server/`: Node 24 che esegue TypeScript direttamente, `node:http` + `node:sqlite`; `sharp` e
   `heic-decode` per le immagini, `ffmpeg` per i video. Un database per account in `data/users/<id>/dgallery.db`.
+- `tools/luoghi.mjs`: rifà l'elenco dei luoghi (`shared/luoghi/luoghi.bin`) dai file di GeoNames.
 - `web/`: React 18 + Vite + framer-motion; la build finisce in `server/public`.
 
 ```bash

@@ -7,8 +7,10 @@ import type { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
 import sharp, { type Sharp } from 'sharp'
-import { looksLikeScreenshot, TRASH_DAYS, type Item } from '../../shared/media.ts'
+import { looksLikeScreenshot, TRASH_DAYS, type Box, type Item } from '../../shared/media.ts'
 import * as data from './db.ts'
+import * as faces from './faces.ts'
+import { placeAt } from './places.ts'
 
 // The files of the account: what they are, their thumbnails, uploads, trash and the scan of the folder.
 
@@ -44,7 +46,7 @@ export function item(row: data.Row): Item {
     id: Number(row.id), hash: row.hash, name: basename(path), video: row.video === 1, date: row.date,
     album, width: row.width, height: row.height, size: row.size,
     duration: row.duration, mime: typeOf(path) ?? 'application/octet-stream', favorite: row.favorite === 1, trashedAt: row.trashedAt,
-    screenshot: row.video === 0 && (row.screenshot === 1 || looksLikeScreenshot(basename(path), album)),
+    place: row.place, screenshot: row.video === 0 && (row.screenshot === 1 || looksLikeScreenshot(basename(path), album)),
   }
 }
 
@@ -81,40 +83,61 @@ export async function sha256(file: string): Promise<string> {
   return hash.digest('hex')
 }
 
-type Exif = { date: number | null; screenshot: boolean }
+/** Latitude and longitude. */
+type Spot = [number, number]
+type Exif = { date: number | null; screenshot: boolean; spot: Spot | null }
 
-/** What the EXIF block says: when the photo was taken, with its time zone if the camera wrote it, and whether it is a screenshot. */
+/** What the EXIF block says: when and where the photo was taken, and whether it is a screenshot. */
 export function readExif(exif: Buffer | undefined): Exif {
-  const out: Exif = { date: null, screenshot: false }
+  const out: Exif = { date: null, screenshot: false, spot: null }
   if (!exif) return out
-  try {
-    const tiff = exif.subarray(exif.toString('latin1', 0, 4) === 'Exif' ? 6 : 0)
-    const little = tiff.toString('latin1', 0, 2) === 'II'
-    const u16 = (at: number) => (little ? tiff.readUInt16LE(at) : tiff.readUInt16BE(at))
-    const u32 = (at: number) => (little ? tiff.readUInt32LE(at) : tiff.readUInt32BE(at))
-    const entry = (ifd: number, tag: number): number | null => {
-      for (let i = 0; i < u16(ifd); i++) if (u16(ifd + 2 + i * 12) === tag) return ifd + 2 + i * 12
-      return null
-    }
-    const text = (at: number | null) => (at == null ? '' : tiff.toString('latin1', u32(at + 8), u32(at + 8) + u32(at + 4)).replaceAll('\0', '').trim())
-    const main = u32(4)
-    const sub = entry(main, 0x8769)
-    const ifd = sub == null ? null : u32(sub + 8)
-    // iPhone: the name is that of any other photo, the comment is not. The first 8 bytes are the character set.
-    const comment = ifd == null ? null : entry(ifd, 0x9286)
-    out.screenshot = comment != null && tiff.toString('latin1', u32(comment + 8), u32(comment + 8) + u32(comment + 4)).includes('Screenshot')
-    const taken = (ifd != null && text(entry(ifd, 0x9003))) || text(entry(main, 0x0132))
-    const m = /^(\d{4}):(\d\d):(\d\d) (\d\d:\d\d:\d\d)/.exec(taken)
-    if (!m || Number(m[1]) < 1900) return out
-    // Without a time zone it is the time of the server, which lives where its owner lives.
-    const offset = ifd == null ? '' : text(entry(ifd, 0x9011))
-    const time = Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}${/^[+-]\d\d:\d\d$/.test(offset) ? offset : ''}`)
-    if (!Number.isNaN(time)) out.date = time
-  } catch { /* cut or damaged block: what was read so far is good */ }
+  const tiff = exif.subarray(exif.toString('latin1', 0, 4) === 'Exif' ? 6 : 0)
+  const little = tiff.toString('latin1', 0, 2) === 'II'
+  const u16 = (at: number) => (little ? tiff.readUInt16LE(at) : tiff.readUInt16BE(at))
+  const u32 = (at: number) => (little ? tiff.readUInt32LE(at) : tiff.readUInt32BE(at))
+  const entry = (ifd: number, tag: number): number | null => {
+    for (let i = 0; i < u16(ifd); i++) if (u16(ifd + 2 + i * 12) === tag) return ifd + 2 + i * 12
+    return null
+  }
+  const text = (at: number | null) => (at == null ? '' : tiff.toString('latin1', u32(at + 8), u32(at + 8) + u32(at + 4)).replaceAll('\0', '').trim())
+  /** The block that [tag] of the main one points to. */
+  const block = (tag: number) => { const at = entry(u32(4), tag); return at == null ? null : u32(at + 8) }
+  const steps = [
+    () => {
+      const ifd = block(0x8769)
+      const taken = (ifd != null && text(entry(ifd, 0x9003))) || text(entry(u32(4), 0x0132))
+      const m = /^(\d{4}):(\d\d):(\d\d) (\d\d:\d\d:\d\d)/.exec(taken)
+      if (!m || Number(m[1]) < 1900) return
+      // Without a time zone it is the time of the server, which lives where its owner lives.
+      const offset = ifd == null ? '' : text(entry(ifd, 0x9011))
+      const time = Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}${/^[+-]\d\d:\d\d$/.test(offset) ? offset : ''}`)
+      if (!Number.isNaN(time)) out.date = time
+    },
+    () => {
+      // iPhone: the name is that of any other photo, the comment is not.
+      const ifd = block(0x8769)
+      out.screenshot = ifd != null && text(entry(ifd, 0x9286)).includes('Screenshot')
+    },
+    () => {
+      const gps = block(0x8825)
+      if (gps == null) return
+      /** Degrees, minutes and seconds, each as a fraction; the letter before them says which half of the Earth. */
+      const degrees = (tag: number, negative: string) => {
+        const at = entry(gps, tag)
+        const half = entry(gps, tag - 1)
+        if (at == null || half == null) return NaN
+        const [d, m, s] = [0, 8, 16].map((n) => u32(u32(at + 8) + n) / (u32(u32(at + 8) + n + 4) || 1))
+        return (d + m / 60 + s / 3600) * (tiff.toString('latin1', half + 8, half + 9) === negative ? -1 : 1)
+      }
+      const [lat, lon] = [degrees(2, 'S'), degrees(4, 'W')]
+      if (Number.isFinite(lat) && Number.isFinite(lon)) out.spot = [lat, lon]
+    },
+  ]
+  for (const step of steps) try { step() } catch { /* a cut or damaged block: the rest may be good */ }
   return out
 }
 
-type Facts = { width: number; height: number; duration: number; date: number | null }
+type Facts = { width: number; height: number; duration: number; date: number | null; spot: Spot | null }
 
 async function probe(file: string): Promise<Facts> {
   const { stdout } = await run('ffprobe', ['-v', 'error', '-print_format', 'json', '-show_format', '-show_streams', '-i', file], { maxBuffer: 16 * 1024 * 1024 })
@@ -127,9 +150,12 @@ async function probe(file: string): Promise<Facts> {
   const turned = Math.abs(video.side_data_list?.find((d) => d.rotation != null)?.rotation ?? 0) % 180 === 90
   const [w, h] = [video.width ?? 0, video.height ?? 0]
   const created = Date.parse(format.tags?.creation_time ?? '')
+  // ISO 6709, "+41.8902+012.4922/": the first name is Android's, the second the iPhone's.
+  const where = /^([+-]\d+(?:\.\d+)?)([+-]\d+(?:\.\d+)?)/.exec(format.tags?.location ?? format.tags?.['com.apple.quicktime.location.ISO6709'] ?? '')
   return {
     width: turned ? h : w, height: turned ? w : h, duration: Math.round(Number(format.duration ?? 0) * 1000) || 0,
     date: created > Date.UTC(1980, 0) ? created : null, // cameras without a clock write 1904 or 1970
+    spot: where ? [Number(where[1]), Number(where[2])] : null,
   }
 }
 
@@ -137,7 +163,7 @@ async function facts(file: string, video: boolean): Promise<Facts> {
   if (video) return heavy(() => probe(file))
   const m = await sharp(file, { failOn: 'none' }).metadata().catch(() => null)
   if (!m) return { ...(await heavy(() => probe(file))), duration: 0 }
-  return { width: m.autoOrient.width, height: m.autoOrient.height, duration: 0, date: readExif(m.exif).date }
+  return { width: m.autoOrient.width, height: m.autoOrient.height, duration: 0, ...readExif(m.exif) }
 }
 
 // --- thumbnails and previews ---------------------------------------------------------------------
@@ -200,6 +226,17 @@ export async function preview(row: data.Row, side: number): Promise<Buffer | nul
     .catch(() => null)
 }
 
+/** The face of a person or an animal, cut out of [row]. */
+export async function portrait(row: data.Row, [x, y, w, h]: Box): Promise<Buffer | null> {
+  const photo = await preview(row, 2048)
+  if (!photo) return null
+  const { width, height } = await sharp(photo).metadata()
+  const side = Math.round(Math.min(width, height, Math.max(w * width, h * height, 32) * 1.5))
+  const left = Math.round(Math.min(Math.max((x + w / 2) * width - side / 2, 0), width - side))
+  const top = Math.round(Math.min(Math.max((y + h / 2) * height - side / 2, 0), height - side))
+  return sharp(photo).extract({ left, top, width: side, height: side }).resize(256, 256).jpeg({ quality: 86 }).toBuffer()
+}
+
 /** Raise it when read() learns something new: every library is looked at again, a file at a time. */
 const READ = 1
 
@@ -208,10 +245,10 @@ async function read(row: data.Row) {
   await thumb(row)
   const file = fileOf(row)
   if (!file) return
-  const exif = row.video ? null : await heavy(async () => readExif((await sharp(file, { failOn: 'none' }).metadata()).exif)).catch(() => null)
+  const inside: Partial<Facts & Exif> | null = await facts(file, row.video === 1).catch(() => null)
   const now = data.byId(row.id)
   if (now?.hash !== row.hash) return // it changed, or went away, while it was being read
-  const found = { screenshot: exif?.screenshot ? 1 : 0 }
+  const found = { screenshot: inside?.screenshot ? 1 : 0, place: inside?.spot ? placeAt(...inside.spot) : '' }
   data.update([row.id], { ...found, read: READ }, (Object.keys(found) as (keyof typeof found)[]).every((k) => found[k] === now[k]))
 }
 
@@ -373,7 +410,8 @@ export function erase(ids: number[]) {
     if (!row?.trashedAt || row.state === 'erased') continue
     if (row.path) rmSync(join(data.root(), row.path), { force: true })
     rmSync(thumbFile(id), { force: true })
-    data.update([id], { state: 'erased', path: null, trashedAt: 0, favorite: 0 })
+    data.update([id], { state: 'erased', path: null, trashedAt: 0, favorite: 0, place: '' })
+    faces.forget([id])
   }
 }
 
@@ -455,6 +493,7 @@ async function scanNow() {
       if (row) {
         rmSync(thumbFile(row.id), { force: true })
         data.update([row.id], { ...fields, read: 0, state: 'ok' })
+        if (row.hash !== hash) faces.forget([row.id])
       } else data.insert({ ...fields, favorite: 0 })
     } catch (e) {
       console.error(`${path} non letto:`, (e as Error).message)

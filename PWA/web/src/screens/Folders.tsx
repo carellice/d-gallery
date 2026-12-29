@@ -1,14 +1,16 @@
-import { useMemo, useRef } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { count, monthLabel, type Item } from '../../../shared/media.ts'
-import { navigate, SCREENSHOTS, set, thumbUrl, TRASH, useStore } from '../lib/store.ts'
+import { navigate, personFolder, placeFolder, PLACES, portraitUrl, SCREENSHOTS, set, thumbUrl, TRASH, useStore, type Album, type Person } from '../lib/store.ts'
 import { Appear, Bouncy, Gap, gold, Icon, Pill, type IconName } from '../components/ui.tsx'
 
-/** Trash, memories, folders (Grid.kt Folders). People and animals are recognized on the phone and stay there. */
+/** Trash, memories, people, folders (Grid.kt Folders). */
 export function Folders({ bottom }: { bottom: number }) {
   const all = useStore((s) => s.all)
   const albums = useStore((s) => s.albums)
   const trash = useStore((s) => s.trash)
   const screenshots = useStore((s) => s.screenshots)
+  const places = useStore((s) => s.places)
+  const everybody = useStore((s) => s.people)
   const query = useStore((s) => s.query.trim().toLowerCase())
   const memories = useMemo(() => {
     const months = new Map<string, Item[]>()
@@ -24,21 +26,21 @@ export function Folders({ bottom }: { bottom: number }) {
     return [...months.values()]
   }, [all])
   const folders = albums.filter((a) => a.name.toLowerCase().includes(query))
-  const row = useRef<HTMLDivElement>(null)
+  const people = everybody.filter((p) => !query || p.name.toLowerCase().includes(query))
   return (
     <div className="fill scroll" style={{ padding: `4px 20px ${bottom}px` }}>
       {!query && (
         <div className="folders quick">
           <Quick icon="delete_outline" title="Cestino" detail={trash.length ? count(trash.length, 'elemento', 'elementi') : 'Vuoto'} open={() => navigate({ tab: 1, folder: TRASH })} />
           {screenshots.length > 0 && <Quick icon="screenshot" title="Screenshot" detail={count(screenshots.length, 'elemento', 'elementi')} open={() => navigate({ tab: 1, folder: SCREENSHOTS })} />}
+          {places.length > 0 && <Quick icon="place" title="Luoghi" detail={count(places.length, 'posto', 'posti')} open={() => navigate({ tab: 1, folder: PLACES })} />}
         </div>
       )}
       {!query && memories.length > 0 && (
         <section style={{ paddingTop: 20 }}>
           <h2 className="t-headline-s">Ricordi</h2>
           <div className="t-body-m">Un mese alla volta</div>
-          <div ref={row} className="hscroll row" style={{ margin: '14px -20px 0', padding: '0 20px', gap: 12 }}
-            onWheel={(e) => { if (!e.deltaX) row.current!.scrollLeft += e.deltaY }}>
+          <Row gap={12}>
             {memories.map((group, i) => (
               <Appear key={group[0].id} index={i} style={{ flexShrink: 0 }}>
                 <Bouncy onClick={() => set({ viewer: { items: group, index: 0 }, closing: false })} label={monthLabel(group[0].date)}
@@ -53,23 +55,74 @@ export function Folders({ bottom }: { bottom: number }) {
                 </Bouncy>
               </Appear>
             ))}
-          </div>
+          </Row>
         </section>
       )}
+      {([['Persone', false], ['Animali', true]] as const).map(([title, animal]) => {
+        const shown = people.filter((p) => p.animal === animal)
+        return shown.length > 0 && (
+          <section key={title} style={{ paddingTop: 26 }}>
+            <h2 className="t-headline-s">{title}</h2>
+            <Row gap={14}>{shown.map((p, i) => <Appear key={p.id} index={i} style={{ flexShrink: 0 }}><Portrait person={p} /></Appear>)}</Row>
+          </section>
+        )
+      })}
       {folders.length > 0 && <h2 className="t-headline-s" style={{ padding: '26px 0 12px' }}>Cartelle</h2>}
-      <div className="folders">
-        {folders.map((album, i) => (
-          <Appear key={album.name} index={i}>
-            <Bouncy onClick={() => navigate({ tab: 1, folder: album.name })} className="card" style={{ padding: 8 }}>
-              <img className="cover" src={thumbUrl(album.items[0])} alt="" draggable={false} style={{ aspectRatio: '1.12', borderRadius: 19, background: 'var(--surface-higher)' }} />
-              <div className="t-title-m ellipsis" style={{ padding: '10px 8px 0' }}>{album.name}</div>
-              <div className="t-body-s" style={{ padding: '2px 8px 6px' }}>{count(album.items.length, 'elemento', 'elementi')}</div>
-            </Bouncy>
-          </Appear>
-        ))}
-      </div>
-      {query && !folders.length && <div className="t-body-m" style={{ padding: 40, textAlign: 'center' }}>Nessuna cartella con questo nome</div>}
+      <Cards albums={folders} open={(name) => navigate({ tab: 1, folder: name })} />
+      {query && !folders.length && !people.length && <div className="t-body-m" style={{ padding: 40, textAlign: 'center' }}>Niente con questo nome</div>}
     </div>
+  )
+}
+
+/** Where the photos were taken (Grid.kt Places). */
+export function Places({ bottom }: { bottom: number }) {
+  const places = useStore((s) => s.places)
+  const query = useStore((s) => s.query.trim().toLowerCase())
+  const shown = places.filter((p) => p.name.toLowerCase().includes(query))
+  return (
+    <div className="fill scroll" style={{ padding: `4px 20px ${bottom}px` }}>
+      <Cards albums={shown} open={(name) => navigate({ tab: 1, folder: placeFolder(name) })} />
+      {!shown.length && <div className="t-body-m" style={{ padding: 40, textAlign: 'center' }}>{query ? 'Nessun luogo con questo nome' : 'Le foto e i video con la posizione appariranno qui.'}</div>}
+      <div className="t-body-s" style={{ padding: '22px 0 0', textAlign: 'center' }}>Nomi dei luoghi: GeoNames, CC BY 4.0</div>
+    </div>
+  )
+}
+
+function Cards({ albums, open }: { albums: Album[]; open: (name: string) => void }) {
+  return (
+    <div className="folders">
+      {albums.map((album, i) => (
+        <Appear key={album.name} index={i}>
+          <Bouncy onClick={() => open(album.name)} className="card" style={{ padding: 8 }}>
+            <img className="cover" src={thumbUrl(album.items[0])} alt="" draggable={false} style={{ aspectRatio: '1.12', borderRadius: 19, background: 'var(--surface-higher)' }} />
+            <div className="t-title-m ellipsis" style={{ padding: '10px 8px 0' }}>{album.name}</div>
+            <div className="t-body-s" style={{ padding: '2px 8px 6px' }}>{count(album.items.length, 'elemento', 'elementi')}</div>
+          </Bouncy>
+        </Appear>
+      ))}
+    </div>
+  )
+}
+
+/** The cards reach the edge of the screen; a mouse wheel moves them sideways. */
+function Row({ gap, children }: { gap: number; children: React.ReactNode }) {
+  const row = useRef<HTMLDivElement>(null)
+  return (
+    <div ref={row} className="hscroll row" style={{ margin: '14px -20px 0', padding: '0 20px', gap, alignItems: 'flex-start' }}
+      onWheel={(e) => { if (!e.deltaX) row.current!.scrollLeft += e.deltaY }}>{children}</div>
+  )
+}
+
+/** A face, or the whole photo when it can't be cut out (Grid.kt Face). */
+function Portrait({ person }: { person: Person }) {
+  const [broken, setBroken] = useState(false)
+  return (
+    <Bouncy onClick={() => navigate({ tab: 1, folder: personFolder(person.id) })} label={person.name || 'Dai un nome'} className="column" style={{ width: 92, alignItems: 'center' }}>
+      <img className="cover" src={broken ? thumbUrl(person.items[0]) : portraitUrl(person)} alt="" draggable={false} onError={() => setBroken(true)}
+        style={{ width: 88, height: 88, borderRadius: 99, border: '1px solid var(--line-strong)', background: 'var(--surface-higher)' }} />
+      <div className="t-label-l ellipsis" style={{ paddingTop: 8, maxWidth: '100%', color: person.name ? undefined : gold }}>{person.name || 'Dai un nome'}</div>
+      <div className="t-body-s">{count(person.items.length, 'elemento', 'elementi')}</div>
+    </Bouncy>
   )
 }
 

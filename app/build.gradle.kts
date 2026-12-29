@@ -47,6 +47,8 @@ android {
     }
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
+    // L'elenco dei luoghi è lo stesso del server.
+    sourceSets["main"].assets.srcDir("../PWA/shared/luoghi")
     // ONNX Runtime pesa 25-45 MB per architettura: compresso nell'APK, e senza x86 a 32 bit che nessun telefono usa più.
     packaging.jniLibs {
         useLegacyPackaging = true

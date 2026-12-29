@@ -64,6 +64,7 @@ fun Library(h: Hub, request: () -> Unit) {
                                     GoldButton("Riprova a leggere la galleria", icon = Icons.Rounded.Refresh) { h.reload() }
                                 }
                                 route == Route(1) -> Folders(h)
+                                route.folder == PLACES -> PlacesPage(h)
                                 else -> Timeline(h, route)
                             }
                         }
@@ -114,6 +115,7 @@ private fun Header(h: Hub) {
     val title = folder?.name ?: sections[h.route.tab].first
     val detail = when {
         !h.loaded -> ""
+        h.route.folder == PLACES -> count(h.places.size, "posto", "posti")
         folder != null -> count(folder.items.size, "elemento", "elementi")
         h.route.tab == 1 -> count(h.albums.size, "cartella", "cartelle")
         h.route.tab == 2 -> remember(h.all, h.favorites) { count(h.all.count(h::isFavorite), "elemento", "elementi") }
@@ -137,7 +139,7 @@ private fun Header(h: Hub) {
                         singleLine = true, textStyle = type.bodyLarge.copy(color = DF.Text),
                         cursorBrush = SolidColor(DF.Primary), decorationBox = { field ->
                             Box(contentAlignment = Alignment.CenterStart) {
-                                if (h.query.isBlank()) Text(if (h.route == Route(1)) "Cerca album" else "Nome, album o mese",
+                                if (h.query.isBlank()) Text(if (h.route == Route(1)) "Cerca album" else if (h.route.folder == PLACES) "Cerca luogo" else "Nome, album, luogo o mese",
                                     color = DF.Muted, style = type.bodyLarge)
                                 field()
                             }
@@ -160,7 +162,7 @@ private fun Header(h: Hub) {
                 if (bin && h.trash.isNotEmpty()) {
                     Tool(Icons.Rounded.DeleteForever, "Svuota cestino", DF.Error) { h.erase(h.trash) }
                 }
-                if (h.route != Route(1) && !bin && h.all.isNotEmpty()) {
+                if (h.route != Route(1) && h.route.folder != PLACES && !bin && h.all.isNotEmpty()) {
                     Tool(Icons.Rounded.Slideshow, "Presentazione", DF.Primary) {
                         val items = when {
                             h.route.folder != null -> folder?.items.orEmpty()
@@ -210,6 +212,10 @@ private fun Sidebar(h: Hub, selecting: Boolean) {
         if (h.screenshots.isNotEmpty()) Entry(h.route.folder == SCREENSHOTS, { h.navigate(Route(1, SCREENSHOTS)) }) { tint ->
             Icon(Icons.Rounded.Screenshot, null, Modifier.padding(horizontal = 4.dp).size(24.dp), tint)
             Text("Screenshot", Modifier.padding(start = 10.dp), tint, style = type.labelLarge)
+        }
+        if (h.places.isNotEmpty()) Entry(h.route.folder == PLACES, { h.navigate(Route(1, PLACES)) }) { tint ->
+            Icon(Icons.Rounded.Place, null, Modifier.padding(horizontal = 4.dp).size(24.dp), tint)
+            Text("Luoghi", Modifier.padding(start = 10.dp), tint, style = type.labelLarge)
         }
         h.albums.take(10).forEach { a ->
             Entry(h.route.folder == a.id, { h.navigate(Route(1, a.id)) }) { tint ->

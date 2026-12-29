@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { bytes, count } from '../../../shared/media.ts'
 import { api } from '../lib/api.ts'
-import { forgetCache, refresh, set, setColumns, setSession, toast, useStore } from '../lib/store.ts'
+import { forgetCache, forgetFaces, refresh, set, setColumns, setSession, toast, useStore } from '../lib/store.ts'
 import { pickFiles } from '../lib/upload.ts'
 import { applyUpdate, checkUpdate } from '../lib/update.ts'
 import { Bouncy, Chip, danger, Field, Gap, GoldButton, Icon, Logo, OptionRow, Sheet } from '../components/ui.tsx'
@@ -79,6 +79,7 @@ function Content({ close }: { close: () => void }) {
         <OptionRow icon="cloud_upload" title="Carica foto e video" detail="Da questo dispositivo, nell’album aperto oppure in Caricamenti" onClick={() => { close(); pickFiles() }} />
         <Line />
         <OptionRow icon="refresh" title={scanning ? 'Rileggo la cartella…' : 'Rileggi la cartella'} detail="Dopo aver copiato file a mano dalla rete o da CasaOS" onClick={() => void scan()} />
+        {s.people.length > 0 && <><Line /><OptionRow icon="face" title="Cancella volti e nomi" detail="Li riconosce l’app Android, il server li tiene uguali per tutti i tuoi dispositivi" onClick={forgetFaces} /></>}
       </div>
       <Gap h={14} />
       <div className="card">

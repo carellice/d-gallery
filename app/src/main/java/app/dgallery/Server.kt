@@ -73,7 +73,7 @@ private object SecretBox {
 /** Una foto come la conosce il server (Item in PWA/shared/media.ts). */
 data class Item(val id: Long, val hash: String, val name: String, val video: Boolean, val date: Long, val album: String,
     val width: Int, val height: Int, val size: Long, val duration: Long, val mime: String, val favorite: Boolean, val trashedAt: Long,
-    val screenshot: Boolean = false)
+    val screenshot: Boolean = false, val place: String = "")
 
 /** L'impronta di un file del telefono, valida finché [size] e [modified] non cambiano. */
 data class Link(val size: Long, val modified: Long, val hash: String, val state: String) {
@@ -90,7 +90,7 @@ data class Link(val size: Long, val modified: Long, val hash: String, val state:
 class Store(context: Context, path: String? = File(context.noBackupFilesDir, "server.db").path) : SQLiteOpenHelper(context, path, null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE item(id INTEGER PRIMARY KEY, hash TEXT NOT NULL, name TEXT NOT NULL, video INTEGER NOT NULL, date INTEGER NOT NULL, album TEXT NOT NULL, " +
-            "width INTEGER NOT NULL, height INTEGER NOT NULL, size INTEGER NOT NULL, duration INTEGER NOT NULL, mime TEXT NOT NULL, favorite INTEGER NOT NULL, trashedAt INTEGER NOT NULL, screenshot INTEGER NOT NULL DEFAULT 0)")
+            "width INTEGER NOT NULL, height INTEGER NOT NULL, size INTEGER NOT NULL, duration INTEGER NOT NULL, mime TEXT NOT NULL, favorite INTEGER NOT NULL, trashedAt INTEGER NOT NULL, screenshot INTEGER NOT NULL DEFAULT 0, place TEXT NOT NULL DEFAULT '')")
         db.execSQL("CREATE TABLE link(media TEXT PRIMARY KEY, size INTEGER NOT NULL, modified INTEGER NOT NULL, hash TEXT NOT NULL, state TEXT NOT NULL DEFAULT '')")
         db.execSQL("CREATE TABLE heart(id INTEGER PRIMARY KEY, favorite INTEGER NOT NULL)") // preferiti ancora da dire al server
         db.execSQL("CREATE TABLE meta(name TEXT PRIMARY KEY, value TEXT NOT NULL)")
@@ -98,6 +98,7 @@ class Store(context: Context, path: String? = File(context.noBackupFilesDir, "se
 
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
         db.execSQL("ALTER TABLE item ADD COLUMN screenshot INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE item ADD COLUMN place TEXT NOT NULL DEFAULT ''")
         // Senza revisione il server rimanda tutto, con i campi nuovi; fino ad allora la galleria resta com'era.
         db.execSQL("DELETE FROM meta WHERE name = 'revision'")
     }
@@ -109,20 +110,21 @@ class Store(context: Context, path: String? = File(context.noBackupFilesDir, "se
     fun changed() { version.value++ }
 
     @Synchronized fun items(): List<Item> = cached ?: readableDatabase.rawQuery(
-        "SELECT id, hash, name, video, date, album, width, height, size, duration, mime, favorite, trashedAt, screenshot FROM item", null).use { c ->
+        "SELECT id, hash, name, video, date, album, width, height, size, duration, mime, favorite, trashedAt, screenshot, place FROM item", null).use { c ->
         buildList(c.count) {
             while (c.moveToNext()) add(Item(c.getLong(0), c.getString(1), c.getString(2), c.getInt(3) == 1, c.getLong(4), c.getString(5), c.getInt(6), c.getInt(7),
-                c.getLong(8), c.getLong(9), c.getString(10), c.getInt(11) == 1, c.getLong(12), c.getInt(13) == 1))
+                c.getLong(8), c.getLong(9), c.getString(10), c.getInt(11) == 1, c.getLong(12), c.getInt(13) == 1, c.getString(14)))
         }
     }.also { cached = it }
 
     val revision: String? get() = readableDatabase.rawQuery("SELECT value FROM meta WHERE name = 'revision'", null).use { if (it.moveToFirst()) it.getString(0) else null }
 
     /** Applica la risposta di /api/state, tutta o niente. Ritorna se è cambiato qualcosa. */
-    @Synchronized fun apply(json: JsonReader, about: (folder: String, free: Long) -> Unit): Boolean {
+    @Synchronized fun apply(json: JsonReader, about: (folder: String, free: Long, faces: String) -> Unit): Boolean {
         var revision = ""
         var folder = ""
         var free = 0L
+        var faces = ""
         var count = 0
         val db = writableDatabase
         db.beginTransaction()
@@ -132,6 +134,7 @@ class Store(context: Context, path: String? = File(context.noBackupFilesDir, "se
                 "revision" -> revision = json.nextString()
                 "folder" -> folder = json.nextString()
                 "free" -> free = json.nextLong()
+                "faces" -> faces = json.nextString()
                 // Il server lo scrive prima degli elementi.
                 "reset" -> if (json.nextBoolean()) { db.delete("item", null, null); count++ }
                 "items" -> json.each { db.insertWithOnConflict("item", null, item(json), SQLiteDatabase.CONFLICT_REPLACE); count++ }
@@ -142,7 +145,7 @@ class Store(context: Context, path: String? = File(context.noBackupFilesDir, "se
             db.insertWithOnConflict("meta", null, ContentValues().apply { put("name", "revision"); put("value", revision) }, SQLiteDatabase.CONFLICT_REPLACE)
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
-        about(folder, free)
+        about(folder, free, faces)
         if (count > 0) cached = null
         return count > 0
     }
@@ -160,7 +163,7 @@ class Store(context: Context, path: String? = File(context.noBackupFilesDir, "se
             when (name) {
                 "id", "date", "width", "height", "size", "duration", "trashedAt" -> put(name, json.nextLong())
                 "video", "favorite", "screenshot" -> put(name, if (json.nextBoolean()) 1 else 0)
-                "hash", "name", "album", "mime" -> put(name, if (json.peek() == JsonToken.NULL) { json.nextNull(); "" } else json.nextString())
+                "hash", "name", "album", "mime", "place" -> put(name, if (json.peek() == JsonToken.NULL) { json.nextNull(); "" } else json.nextString())
                 else -> json.skipValue()
             }
         }
@@ -273,7 +276,7 @@ class Server private constructor(context: Context) {
                     ?: throw ServerException("Il server non ha aperto la sessione: è davvero D Gallery?")
             }
         }
-        withContext(Dispatchers.IO) { store.clear() }
+        withContext(Dispatchers.IO) { store.clear(); forgetPeople() }
         problem = null
         sp.edit().putString("url", url).putString("username", username.trim()).putString("token", SecretBox.encrypt(token)).apply()
         config = load()
@@ -286,7 +289,7 @@ class Server private constructor(context: Context) {
         pause(false)
         config = null
         problem = null
-        withContext(Dispatchers.IO) { store.clear() }
+        withContext(Dispatchers.IO) { forgetPeople(); store.clear() }
     }
 
     // ---------- libreria ----------
@@ -303,9 +306,16 @@ class Server private constructor(context: Context) {
                     }
                 }
                 val since = store.revision?.let { "?since=$it" }.orEmpty()
-                val changed = http(c.url, "/api/state$since", "GET", c.token) { conn ->
+                var faces = ""
+                var changed = http(c.url, "/api/state$since", "GET", c.token) { conn ->
                     conn.check()
-                    JsonReader(conn.inputStream.bufferedReader()).use { json -> store.apply(json) { f, n -> folder = f; free = n } }
+                    JsonReader(conn.inputStream.bufferedReader()).use { json -> store.apply(json) { f, n, r -> folder = f; free = n; faces = r } }
+                }
+                // Un server più vecchio non dice nulla: ogni telefono tiene i suoi gruppi.
+                if (faces.isNotEmpty() && faces != people()?.revision) {
+                    val text = http(c.url, "/api/faces?phone=1", "GET", c.token) { conn -> conn.check(); conn.inputStream.bufferedReader().use { it.readText() } }
+                    val fresh = People.parse(text)
+                    if (config == c) { peopleFile.writeText(text); known = fresh; changed = true }
                 }
                 problem = null
                 if (config == c && changed) store.changed()
@@ -317,6 +327,32 @@ class Server private constructor(context: Context) {
             }
         }
     }
+
+    // ---------- persone e animali ----------
+
+    /** Fuori dai backup di Android, come i volti trovati dal telefono. */
+    private val peopleFile = File(context.noBackupFilesDir, "persone.json")
+    @Volatile private var known: People? = null
+
+    /** Le persone e gli animali come li sa il server; null senza server, o se è di una versione che non li tiene. */
+    @Synchronized fun people(): People? = if (config == null) null
+        else known ?: peopleFile.takeIf { it.exists() }?.let { f -> runCatching { People.parse(f.readText()) }.getOrNull() }?.also { known = it }
+
+    private fun forgetPeople() { known = null; peopleFile.delete() }
+
+    /** Quello che questo telefono ha visto nelle foto con questi id. */
+    suspend fun teach(photos: List<Pair<Long, List<Seen>>>) {
+        post("/api/faces", JSONObject().put("photos", JSONArray(photos.map { (id, faces) ->
+            JSONObject().put("id", id).put("faces", JSONArray(faces.map {
+                JSONObject().put("animal", it.animal).put("name", it.name).put("box", JSONArray(it.box.map(Float::toDouble))).put("vector", People.pack(it.vector))
+            }))
+        })))
+    }
+
+    /** Ritorna l'id che resta: due gruppi con lo stesso nome diventano uno. */
+    suspend fun rename(subject: Long, name: String): Long = post("/api/faces/$subject/name", JSONObject().put("name", name)).getLong("id").also { sync() }
+
+    suspend fun clearFaces() { post("/api/faces/clear", JSONObject()); sync() }
 
     /** Cestino, ripristino o eliminazione sul server. */
     suspend fun act(path: String, ids: List<Long>) {
@@ -480,7 +516,7 @@ class Server private constructor(context: Context) {
         fun media(i: Item, url: String) = Media(
             key = "s${i.id}", uri = Uri.parse("$url/api/media/${i.id}/file?v=${i.hash.take(12)}"), name = i.name, video = i.video, date = i.date,
             bucketId = "", bucket = i.album.ifEmpty { "Senza album" }, width = i.width, height = i.height, size = i.size, duration = i.duration, mime = i.mime,
-            expires = if (i.trashedAt > 0) i.trashedAt + 30 * 86_400_000L else 0, server = i.id, remote = true, screenshot = i.screenshot)
+            expires = if (i.trashedAt > 0) i.trashedAt + 30 * 86_400_000L else 0, server = i.id, remote = true, screenshot = i.screenshot, place = i.place)
 
         /**
          * Telefono e server insieme: ogni foto compare una volta sola. Se sta in tutti e due si mostra quella del telefono,
@@ -503,7 +539,7 @@ class Server private constructor(context: Context) {
                 if (h == null) unread += m.name.lowercase() to m.size
                 if (item != null) shown += item.id
                 // La data del server è quella data dal telefono al primo backup: resta anche dopo averla riscaricata.
-                all += (if (item != null) m.copy(server = item.id, date = item.date, screenshot = m.screenshot || item.screenshot) else m).named()
+                all += (if (item != null) m.copy(server = item.id, date = item.date, screenshot = m.screenshot || item.screenshot, place = item.place.ifEmpty { m.place }) else m).named()
             }
             for (i in kept.values) if (i.id !in shown && (i.name.lowercase() to i.size) !in unread) all += media(i, url).named()
             // Scatti dello stesso istante restano nello stesso ordine anche quando passano sul NAS.

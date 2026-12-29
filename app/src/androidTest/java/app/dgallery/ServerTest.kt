@@ -59,7 +59,7 @@ class ServerTest {
 
     @Test fun libraryArrivesInPieces() {
         Store(ctx, null).use { store ->
-            fun apply(json: String) = store.apply(JsonReader(json.reader())) { folder, free -> assertEquals("/DATA/x" to 5L, folder to free) }
+            fun apply(json: String) = store.apply(JsonReader(json.reader())) { folder, free, _ -> assertEquals("/DATA/x" to 5L, folder to free) }
             fun item(id: Int, name: String) = """{"id":$id,"hash":"h$id","name":"$name","video":false,"date":1721296419000,"album":"Mare","width":1,"height":2,"size":3,"duration":0,"mime":"image/jpeg","favorite":true,"trashedAt":0,"nuovo":[1,{}]}"""
             val tail = ""","scanning":false,"folder":"/DATA/x","free":5}"""
             assertTrue(apply("""{"revision":"e-2","reset":true,"items":[${item(1, "a")},${item(2, "b")}],"gone":[]$tail"""))
@@ -150,6 +150,21 @@ class ServerTest {
                 assertEquals(setOf(a.key, b.key), Backup.safe(ctx, listOf(a, b)).map { it.key }.toSet())
                 val merged = { Server.merge(mine(), emptyList(), server.store.links(), server.store.items(), server.config!!.url).first }
                 assertEquals("Sul telefono e sul NAS: una volta sola", 0, merged().count { it.remote && it.name.startsWith("prova-$stamp") })
+
+                // Chi si riconosce qui lo sanno tutti i dispositivi.
+                val face = Seen(false, "", floatArrayOf(.2f, .2f, .3f, .3f), FloatArray(128) { if (it == 3) 1f else 0f })
+                val ids = merged().filter { it.name.startsWith("prova-$stamp") }.map { it.server }
+                assertTrue(server.people()!!.subjects.isEmpty())
+                server.teach(ids.map { it to listOf(face) })
+                server.sync()
+                val someone = server.people()!!.subjects.single()
+                assertEquals(ids.toSet(), someone.items.toSet())
+                assertTrue(server.people()!!.looked.containsAll(ids))
+                assertArrayEquals(FloatArray(128) { if (it == 3) 2f else 0f }, someone.sum, 1e-6f)
+                assertEquals(someone.id, server.rename(someone.id, "Anna"))
+                assertEquals("Anna", server.people()!!.subjects.single().name)
+                server.clearFaces()
+                assertTrue(server.people()!!.run { subjects.isEmpty() && looked.isEmpty() })
 
                 // Tolta dal telefono, si vede ancora dal NAS e si riscarica identica.
                 val bytes = resolver.openInputStream(a.uri)!!.use { it.readBytes() }

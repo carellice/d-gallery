@@ -8,7 +8,8 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, test } from 'node:test'
 import sharp from 'sharp'
-import { bytes, dayLabel, daysLeft, duration, type Item, type State } from '../../shared/media.ts'
+import { bytes, dayLabel, daysLeft, duration, type Faces, type Item, type State } from '../../shared/media.ts'
+import { placeAt } from '../src/places.ts'
 
 const PORT = 18098
 const base = `http://127.0.0.1:${PORT}`
@@ -264,6 +265,78 @@ test('screenshot: dal nome, dalla cartella o da ciò che scrive l’iPhone', asy
   assert.deepEqual(all.filter((x) => !x.screenshot).map((x) => x.name), ['IMG_0002.jpg'])
 })
 
+test('luoghi: dalla posizione scritta nelle foto e nei video, senza internet', async () => {
+  assert.equal(placeAt(41.8902, 12.4922), 'Roma') // the Colosseum
+  assert.equal(placeAt(42.6480, 11.5126), 'Saturnia (GR)') // the hot springs, 2 km from the village
+  assert.equal(placeAt(48.8584, 2.2945), 'Parigi (Francia)')
+  assert.equal(placeAt(-33.8568, 151.2153), 'Sydney (Australia)')
+  assert.equal(placeAt(0, 0), '')
+  assert.equal(placeAt(35, -40), '') // in the ocean
+
+  const c = await join_('luoghi')
+  const taken = await sharp({ create: { width: 300, height: 200, channels: 3, background: '#4a4' } })
+    .withExif({ IFD3: { GPSLatitudeRef: 'S', GPSLatitude: '33/1 51/1 2448/100', GPSLongitudeRef: 'E', GPSLongitude: '151/1 12/1 5508/100' } }).jpeg().toBuffer()
+  await upload(c, taken, { hash: sha(taken), name: 'a.jpg' })
+  const file = join(work, 'v.mp4')
+  execFileSync('ffmpeg', ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=s=160x120:d=1', '-pix_fmt', 'yuv420p', '-metadata', 'location=+41.8902+012.4922/', file])
+  const video = readFileSync(file)
+  await upload(c, video, { hash: sha(video), name: 'v.mp4' })
+  let places: string[] = []
+  for (let n = 0; n < 50 && places.filter(Boolean).length < 2; n++) {
+    places = (await state(c)).items.map((i) => i.place).sort()
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  assert.deepEqual(places, ['Roma', 'Sydney (Australia)'])
+})
+
+test('persone e animali: gruppi, nomi e ritratti uguali per tutti i dispositivi', async () => {
+  const c = await join_('volti')
+  const ids: number[] = []
+  for (const color of ['#a00', '#0a0', '#00a', '#aa0']) {
+    const body = await photo(color)
+    ids.push((await upload(c, body, { hash: sha(body), name: `${color}.jpg` })).body.id)
+  }
+  const [a, b, d, e] = ids
+  const vector = (n: number, size = 128, noise = 0) => Buffer.from(Float32Array.from({ length: size }, (_, i) => (i === n ? 1 : i === size - 1 ? noise : 0)).buffer).toString('base64')
+  const face = (n: number, name = '', noise = 0) => ({ animal: false, name, box: [0.4, 0.4, 0.1, 0.2], vector: vector(n, 128, noise) })
+  const list = async (q = '') => await (await get(c, `/api/faces${q}`)).json() as Faces
+  const before = (await state(c)).faces
+  // Two people in the first photo, though they look the same; a passer-by in the last.
+  assert.equal((await post(c, '/api/faces', { photos: [{ id: a, faces: [face(0), face(0)] }, { id: b, faces: [face(0, '', 0.3), { ...face(5), animal: true, vector: vector(5, 384) }] }, { id: e, faces: [face(9)] }] })).status, 200)
+  assert.notEqual((await state(c)).faces, before)
+  let found = await list()
+  assert.deepEqual(found.subjects.map((s) => s.items.toSorted()), [[a, b]])
+  assert.equal(found.looked, undefined)
+  assert.equal((await get(c, `/api/faces/${found.subjects[0].id}/cover/${found.subjects[0].cover}`)).headers.get('cache-control'), 'no-store')
+  // Another phone looks at the same photo: it counts once.
+  await post(c, '/api/faces', { photos: [{ id: a, faces: [face(3), face(4)] }, { id: d, faces: [face(7, 'Anna')] }] })
+  found = await list('?phone')
+  assert.deepEqual(found.looked!.toSorted(), ids.toSorted())
+  assert.deepEqual(found.subjects.map((s) => s.name), ['', 'Anna'])
+  assert.equal(Buffer.from(found.subjects[0].sum!, 'base64').length, 512)
+  // Two names stay two people, however alike they look.
+  const twin = await photo('#0aa')
+  await post(c, '/api/faces', { photos: [{ id: (await upload(c, twin, { hash: sha(twin), name: 'twin.jpg' })).body.id, faces: [face(7, 'Bice')] }] })
+  assert.deepEqual((await list()).subjects.map((s) => s.name), ['', 'Anna', 'Bice'])
+  // The same name joins two groups, an animal with that name is somebody else.
+  const [first, anna] = found.subjects
+  assert.deepEqual((await post(c, `/api/faces/${first.id}/name`, { name: ' anna ' })).body, { id: anna.id })
+  found = await list()
+  assert.deepEqual(found.subjects.map((s) => s.items.length), [3, 1])
+  assert.deepEqual(found.subjects[0].items.toSorted(), [a, b, d].toSorted())
+  assert.equal((await post(c, `/api/faces/${first.id}/name`, { name: 'x' })).status, 404)
+  // In the trash they are hidden, deleted for good they are forgotten.
+  await settle(c)
+  await post(c, '/api/trash', { ids: [a, b] })
+  assert.deepEqual((await list()).subjects[0].items, [d])
+  await post(c, '/api/erase', { ids: [a, b] })
+  assert.deepEqual((await list('?phone')).looked!.slice(0, 2), [d, e])
+  assert.equal((await post(c, '/api/faces', { photos: [{ id: d, faces: [{ ...face(1), vector: 'AAAA' }] }] })).status, 400)
+  assert.deepEqual((await list()).subjects.length, 2)
+  await post(c, '/api/faces/clear', {})
+  assert.deepEqual((await list('?phone')).looked, [])
+})
+
 test('una libreria di una versione precedente si aggiorna da sola', async () => {
   const c = await join_('vecchia')
   const body = await photo('#777')
@@ -274,7 +347,7 @@ test('una libreria di una versione precedente si aggiorna da sola', async () => 
   const id = readdirSync(users).sort((a, b) => Number(b) - Number(a))[0]
   await stop()
   const db = new DatabaseSync(join(users, id, 'dgallery.db'))
-  for (const column of ['read', 'screenshot']) db.exec(`ALTER TABLE media DROP COLUMN ${column}`)
+  for (const column of ['read', 'screenshot', 'place']) db.exec(`ALTER TABLE media DROP COLUMN ${column}`)
   db.close()
   await start()
   const now = await state(c, before.revision)

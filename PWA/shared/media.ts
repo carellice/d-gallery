@@ -21,6 +21,8 @@ export type Item = {
   /** 0, or when it went to the trash. */
   trashedAt: number
   screenshot: boolean
+  /** Where it was taken, "Saturnia (GR)" or "Parigi (Francia)"; "" when nobody knows. */
+  place: string
 }
 
 export type State = {
@@ -34,6 +36,26 @@ export type State = {
   /** The account folder as the user sees it on the server, and the free space there. */
   folder: string
   free: number
+  /** Changes when the people and the animals do: ask for GET /api/faces again. */
+  faces: string
+}
+
+/** Left, top, width and height, from 0 to 1 of the upright photo. */
+export type Box = [number, number, number, number]
+
+/** GET /api/faces. */
+export type Faces = {
+  revision: string
+  subjects: {
+    id: number; animal: boolean; name: string
+    /** The photo with the best look at them, for GET /api/faces/<id>/cover/<cover>. */
+    cover: number
+    items: number[]
+    /** Only for the phones: the sum of the vectors, little endian floats in base64. */
+    sum?: string
+  }[]
+  /** Only for the phones: the photos where nobody has to look for faces any more. */
+  looked?: number[]
 }
 
 /** Days in the trash before the server deletes the file, like Android's own trash. */

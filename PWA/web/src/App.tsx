@@ -1,10 +1,10 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { api, authEvents } from './lib/api.ts'
-import { back, canGoBack, getStore, loadCache, read, refresh, set, setSession, useStore, watchHistory } from './lib/store.ts'
+import { back, canGoBack, getStore, loadCache, read, refresh, rename, set, setSession, useStore, watchHistory, type Person } from './lib/store.ts'
 import { registerServiceWorker } from './lib/update.ts'
 import { Aurora } from './components/Aurora.tsx'
-import { Dialog, Gap, GoldButton, Toast } from './components/ui.tsx'
+import { Dialog, Field, Gap, GoldButton, Toast } from './components/ui.tsx'
 import { tween } from './components/motion.ts'
 import { Library } from './screens/Library.tsx'
 import { Viewer } from './screens/Viewer.tsx'
@@ -55,6 +55,9 @@ function Main() {
   const intro = useStore((s) => s.intro)
   const toast = useStore((s) => s.toast)
   const question = useStore((s) => s.confirm)
+  const naming = useStore((s) => s.naming)
+  const lastNaming = useRef(naming)
+  if (naming) lastNaming.current = naming
   const lastQuestion = useRef(question)
   if (question) lastQuestion.current = question
   const confirm = lastQuestion.current // stays written while the dialog leaves
@@ -101,7 +104,28 @@ function Main() {
           </>
         )}
       </Dialog>
+      <Dialog open={naming != null} close={() => set({ naming: null })} label="Nome">{lastNaming.current && <NameForm key={lastNaming.current.id} person={lastNaming.current} />}</Dialog>
       <Toast text={toast} bottom={104} />
     </div>
+  )
+}
+
+/** The name of a person or an animal (Screens.kt NameDialog). */
+function NameForm({ person }: { person: Person }) {
+  const [name, setName] = useState(person.name)
+  const save = () => void rename(person, name)
+  return (
+    <>
+      <h2 className="t-headline-s">{person.animal ? 'Come si chiama questo animale?' : 'Chi è?'}</h2>
+      <Gap h={16} />
+      <Field value={name} onChange={setName} placeholder="Nome" autoFocus onDone={save} />
+      <Gap h={10} />
+      <div className="t-body-s">Due gruppi con lo stesso nome diventano uno solo.</div>
+      <Gap h={20} />
+      <div className="row" style={{ gap: 10 }}>
+        <GoldButton text="Annulla" filled={false} dense style={{ flex: 1 }} onClick={() => set({ naming: null })} />
+        <GoldButton text="Salva" dense style={{ flex: 1 }} onClick={save} />
+      </div>
+    </>
   )
 }

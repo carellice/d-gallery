@@ -446,6 +446,7 @@ function Details({ item }: { item: Item }) {
     const time = d.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' })
     return [
       ['badge', 'Nome', item.name],
+      ...(item.place ? [['place', 'Luogo', item.place] as [IconName, string, string]] : []),
       ['folder', 'Album', albumOf(item)],
       ['event', 'Data', `${day} · ${time}`],
       ['aspect_ratio', 'Dimensioni', `${item.width ? `${item.width} × ${item.height}  ·  ` : ''}${bytes(item.size)}`],

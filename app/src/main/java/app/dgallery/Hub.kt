@@ -27,6 +27,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -34,6 +35,9 @@ import kotlinx.coroutines.withContext
 data class Route(val tab: Int = 0, val folder: String? = null)
 const val TRASH = "cestino"
 const val SCREENSHOTS = "screenshot"
+const val PLACES = "luoghi"
+/** Un luogo solo: segue il nome. */
+const val PLACE = "luogo:"
 /** Una persona o un animale con le sue foto ancora in galleria. */
 data class Group(val subject: Subject, val album: Album)
 data class ViewerState(val items: List<Media>, val start: Int)
@@ -70,6 +74,8 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
     var screenshots by mutableStateOf<List<Media>>(emptyList())
         private set
     var albums by mutableStateOf<List<Album>>(emptyList())
+    /** Dove sono state fatte le foto e i video della galleria, dal posto con più elementi. */
+    var places by mutableStateOf<List<Album>>(emptyList())
     var trash by mutableStateOf<List<Media>>(emptyList())
     val hasTrash get() = Build.VERSION.SDK_INT >= 30 || server.config != null
     var loaded by mutableStateOf(false)
@@ -108,6 +114,8 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         id == null -> null
         id == TRASH -> Album(TRASH, "Cestino", trash)
         id == SCREENSHOTS -> Album(SCREENSHOTS, "Screenshot", screenshots)
+        id == PLACES -> Album(PLACES, "Luoghi", emptyList())
+        id.startsWith(PLACE) -> places.find { it.id == id }
         id.startsWith(Subject.PREFIX) -> groups.find { it.album.id == id }?.album
         else -> albums.find { it.id == id }
     }
@@ -128,12 +136,12 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         prefs.edit().putBoolean("recognize", recognize).apply()
         if (recognize) scan() else {
             scanJob?.cancel()
-            groups = emptyList()
             if (route.folder?.startsWith(Subject.PREFIX) == true) navigate(Route(1))
+            scope.launch { arrange() }
         }
     }
 
-    /** Cancella volti, gruppi e nomi, e spegne il riconoscimento. */
+    /** Cancella volti, gruppi e nomi, anche dal server, e spegne il riconoscimento. */
     fun forgetFaces() {
         forgetting = false
         val running = scanJob
@@ -141,6 +149,11 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         scope.launch {
             running?.join()
             withContext(Dispatchers.IO) { faces.clear() }
+            if (server.config != null) try { server.clearFaces() } catch (e: ServerException) {
+                toast = "Dal NAS non sono spariti: ${e.message}"
+                return@launch
+            }
+            arrange()
             toast = "Volti e nomi cancellati"
         }
     }
@@ -150,7 +163,17 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         scope.launch {
             // Il cambio di nome può unire due gruppi: la ricerca riparte da quelli nuovi.
             scanJob?.cancelAndJoin()
-            val id = withContext(Dispatchers.IO) { faces.rename(subject.id, name.trim()) }
+            val known = withContext(Dispatchers.IO) { server.people() }?.subjects?.find { -it.id == subject.id }
+            val id = try {
+                if (subject.id < 0) -server.rename(-subject.id, name.trim())
+                else withContext(Dispatchers.IO) { faces.rename(subject.id, name.trim()) }
+            } catch (e: ServerException) {
+                toast = e.message
+                scan()
+                return@launch
+            }
+            // Il nome vale anche qui: resta se un giorno si scollega il server.
+            if (known != null) withContext(Dispatchers.IO) { faces.groups(known.animal).nearest(unit(known.sum), emptySet())?.let { faces.rename(it, name.trim()) } }
             arrange()
             if (id != subject.id) {
                 if (route.folder == subject.folder) navigate(Route(1, "${Subject.PREFIX}$id"))
@@ -163,12 +186,38 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
     private suspend fun arrange() {
         val media = all
         val found = withContext(Dispatchers.IO) {
-            faces.subjects().mapNotNull { s ->
-                val items = media.filter { it.key in s.keys }
-                if (items.isEmpty()) null else Group(s, Album(s.folder, s.name.ifEmpty { "Senza nome" }, items))
+            val byKey = HashMap<String, Int>()
+            val byServer = HashMap<Long, Int>()
+            media.forEachIndexed { i, m -> byKey[m.key] = i; if (m.server > 0) byServer[m.server] = i }
+            subjects(media).mapNotNull { s ->
+                val items = (s.keys.mapNotNull(byKey::get) + s.items.mapNotNull(byServer::get)).toSortedSet().map(media::get)
+                if (items.size < if (s.name.isEmpty()) 2 else 1) null else Group(s, Album(s.folder, s.name.ifEmpty { "Senza nome" }, items))
             }.sortedWith(compareBy<Group> { it.subject.name.isEmpty() }.thenByDescending { it.album.items.size })
         }
-        if (recognize) groups = found
+        groups = found
+    }
+
+    /** I gruppi del telefono, oppure quelli del server più chi si è visto in foto che là non sono ancora arrivate. */
+    private fun subjects(media: List<Media>): List<Subject> {
+        val known = server.people() ?: return if (recognize) faces.subjects() else emptyList()
+        val url = server.config?.url
+        val waiting = media.mapNotNullTo(HashSet()) { m -> m.key.takeIf { m.server !in known.looked } }
+        val same = HashMap<Long, MutableList<Subject>>()
+        val alone = ArrayList<Subject>()
+        if (recognize) {
+            val looks = listOf(false, true).associateWith { faces.groups(it).all to known.groups(it) }
+            for (mine in faces.subjects(all = true)) {
+                val (sums, groups) = looks.getValue(mine.animal)
+                val match = sums[mine.id]?.let { known.match(mine, it, groups) }
+                val left = mine.copy(keys = mine.keys.intersect(waiting))
+                if (match != null) same.getOrPut(match.id) { ArrayList() } += left else alone += left
+            }
+        }
+        return known.subjects.map { s ->
+            val mine = same[s.id].orEmpty()
+            Subject(-s.id, s.animal, s.name.ifEmpty { mine.firstOrNull { it.name.isNotEmpty() }?.name.orEmpty() }, mine.firstNotNullOfOrNull { it.cover },
+                mine.flatMapTo(HashSet()) { it.keys }, s.items, "$url/api/faces/${s.id}/cover/${s.cover}")
+        } + alone
     }
 
     /** Cerca volti e animali nelle foto non ancora viste. shortcut: solo ad app aperta, WorkManager se le librerie enormi non finiscono mai. */
@@ -177,26 +226,36 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         scanJob = scope.launch {
             try {
                 arrange()
+                teach()
                 val seen = withContext(Dispatchers.IO) { faces.scanned() }.toMutableSet()
-                // Quello che sta solo sul NAS non si scarica per cercare volti: valgono quelli trovati quando era qui.
-                if (phone.all { it.key in seen }) return@launch
+                var lost = 0
+                // Le foto che stanno solo sul NAS si guardano in piccolo, quando c'è la rete del backup, se non l'ha già fatto un altro telefono.
+                // Prima quelle del telefono. Si rilegge ogni volta: nel frattempo possono arrivare foto nuove.
+                fun todo(): List<Media> {
+                    val known = server.people()
+                    val far = known != null && lost < 3 && !Backup.waiting(context)
+                    return all.filter { it.key !in seen && (known == null || it.server !in known.looked) && (!it.remote || far) }
+                }
+                if (withContext(Dispatchers.Default) { todo() }.isEmpty()) return@launch
                 val detector = withContext(Dispatchers.Default) { Detector(context) }
                 try {
                     val people = withContext(Dispatchers.IO) { faces.groups(animal = false) }
                     val animals = withContext(Dispatchers.IO) { faces.groups(animal = true) }
                     var count = 0
                     while (true) {
-                        // Si rilegge ogni volta: nel frattempo possono arrivare foto nuove.
-                        val next = phone.firstOrNull { it.key !in seen } ?: break
-                        progress = phone.count { it.key in seen } to phone.size
+                        val left = withContext(Dispatchers.Default) { todo() }
+                        val next = left.firstOrNull { !it.remote } ?: left.firstOrNull() ?: break
+                        progress = all.size - left.size to all.size
                         withContext(Dispatchers.Default) {
                             // Una foto illeggibile non si segna nell'archivio: si riprova al prossimo avvio.
                             val photo = picture(next)
                             if (photo != null) faces.save(next.key, photo, detector.find(photo), people, animals)
+                            if (next.remote) lost = if (photo == null) lost + 1 else 0
                         }
                         seen += next.key
-                        if (++count % 20 == 0) arrange()
+                        if (++count % 20 == 0) { teach(); arrange() }
                     }
+                    teach()
                 } finally { withContext(kotlinx.coroutines.NonCancellable + Dispatchers.Default) { detector.close() } }
                 arrange()
             } catch (cancel: kotlinx.coroutines.CancellationException) {
@@ -207,10 +266,21 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         }
     }
 
+    /** Quello che questo telefono ha visto va al server, che lo tiene uguale per tutti i dispositivi. Senza rete aspetta. */
+    private suspend fun teach() = withContext(Dispatchers.IO) {
+        try {
+            val known = server.people() ?: return@withContext
+            val done = faces.scanned()
+            val ready = all.filter { it.server > 0 && it.server !in known.looked && it.key in done }
+            ready.chunked(40).forEach { part -> server.teach(part.map { it.server to faces.seen(it.key) }) }
+            if (ready.isNotEmpty()) server.sync()
+        } catch (_: ServerException) { }
+    }
+
     /** La foto, o il primo fotogramma del video, già dritta e abbastanza grande per i volti. */
     private suspend fun picture(m: Media): Bitmap? = SingletonImageLoader.get(context).execute(
-        ImageRequest.Builder(context).data(m.uri).size(1280).allowHardware(false)
-            .memoryCachePolicy(CachePolicy.DISABLED).build()).image?.toBitmap()
+        ImageRequest.Builder(context).data(m.screen).size(1280).allowHardware(false)
+            .memoryCachePolicy(CachePolicy.DISABLED).diskCachePolicy(CachePolicy.DISABLED).build()).image?.toBitmap()
 
     fun navigate(next: Route) {
         selection = emptySet()
@@ -225,7 +295,7 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
             viewer != null -> viewer = null
             selection.isNotEmpty() -> selection = emptySet()
             searching -> { searching = false; query = "" }
-            route.folder != null -> navigate(Route(1))
+            route.folder != null -> navigate(Route(1, PLACES.takeIf { route.folder!!.startsWith(PLACE) }))
             else -> navigate(Route())
         }
     }
@@ -276,7 +346,9 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
                 val config = server.config
                 val whole = !partial
                 val (items, bin) = withContext(Dispatchers.IO) {
+                    val read = facts.all()
                     val list = MediaStoreRepo.load(context, allowedImages, allowedVideos)
+                        .map { m -> read[m.key]?.takeIf { it.of(m) }?.place?.let { m.copy(place = it) } ?: m }
                     // Null: il cestino non si è letto, e non si può dire cosa manca.
                     val binned = runCatching { MediaStoreRepo.trash(context, allowedImages, allowedVideos) }.getOrNull()
                     phone = list
@@ -293,7 +365,11 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
                 }
                 val keys = (items + bin).mapTo(HashSet()) { it.key }
                 val (screens, rest) = withContext(Dispatchers.Default) { items.partition { it.screenshot } }
-                show(items, screens, rest, withContext(Dispatchers.Default) { MediaStoreRepo.albums(rest) })
+                val spots = withContext(Dispatchers.Default) {
+                    rest.filter { it.place.isNotEmpty() }.groupBy { it.place }.map { (name, items) -> Album(PLACE + name, name, items) }
+                        .sortedWith(compareByDescending<Album> { it.items.size }.thenBy { it.name })
+                }
+                show(items, screens, rest, withContext(Dispatchers.Default) { MediaStoreRepo.albums(rest) }, spots)
                 trash = bin
                 selection = selection.intersect(keys)
                 viewer = viewer?.let { state ->
@@ -301,7 +377,8 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
                     if (left.isEmpty()) null else state.copy(items = left, start = state.start.coerceAtMost(left.lastIndex))
                 }
                 failed = false
-                if (recognize) { if (scanJob?.isActive == true) arrange() else scan() }
+                if (!recognize || scanJob?.isActive == true) arrange() else scan()
+                look()
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
             } catch (_: Exception) {
@@ -313,11 +390,32 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         }
     }
 
-    private fun show(items: List<Media>, screens: List<Media> = emptyList(), rest: List<Media> = emptyList(), folders: List<Album> = emptyList()) {
+    private fun show(items: List<Media>, screens: List<Media> = emptyList(), rest: List<Media> = emptyList(), folders: List<Album> = emptyList(), spots: List<Album> = emptyList()) {
         all = items
         screenshots = screens
         gallery = rest
         albums = folders
+        places = spots
+    }
+
+    private val facts by lazy { Facts(context) }
+    private var lookJob: Job? = null
+
+    /** Legge dentro i file che stanno solo sul telefono dove sono stati fatti; degli altri lo dice il server. */
+    private fun look() {
+        if (lookJob?.isActive == true) return
+        lookJob = scope.launch(Dispatchers.IO) {
+            if (!Access.originals(context)) return@launch
+            val read = facts.all()
+            val todo = all.filter { m -> m.server == 0L && read[m.key]?.takeIf { it.of(m) }?.place == null }
+            if (todo.isEmpty()) return@launch
+            val places = Places(context)
+            todo.forEach { m ->
+                ensureActive()
+                facts.put(m.key, Fact(m.size, m.modified, Places.spot(context, m)?.let { places.at(it.first, it.second) }.orEmpty()))
+            }
+            withContext(Dispatchers.Main) { reload() }
+        }
     }
 
     /** Le foto tolte dal telefono ma ancora sul NAS si portano dietro persone e animali riconosciuti. */

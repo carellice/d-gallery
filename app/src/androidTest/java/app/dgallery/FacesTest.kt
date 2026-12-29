@@ -56,6 +56,64 @@ class FacesTest {
         }
     }
 
+    /** Dalla versione 1 i volti non hanno il riquadro: rivedendo la foto lo prendono, e restano di chi erano. */
+    @Test fun oldFacesKeepTheirOwner() {
+        val file = java.io.File(tools.targetContext.cacheDir, "volti-prova.db").apply { delete() }
+        val a = floatArrayOf(1f, 0f)
+        android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+            db.execSQL("CREATE TABLE scanned(media TEXT PRIMARY KEY)")
+            db.execSQL("CREATE TABLE subject(id INTEGER PRIMARY KEY AUTOINCREMENT, animal INTEGER NOT NULL, name TEXT NOT NULL DEFAULT '', cover BLOB NOT NULL)")
+            db.execSQL("CREATE TABLE face(media TEXT NOT NULL, subject INTEGER NOT NULL, vector BLOB NOT NULL)")
+            db.execSQL("CREATE INDEX face_subject ON face(subject)")
+            db.execSQL("INSERT INTO scanned VALUES('i1'), ('i2')")
+            db.execSQL("INSERT INTO subject(animal, name, cover) VALUES(0, 'Anna', x'00')")
+            db.execSQL("INSERT INTO face VALUES('i1', 1, ?)", arrayOf(java.nio.ByteBuffer.allocate(8).putFloat(1f).putFloat(0f).array()))
+            db.version = 1
+        }
+        FaceStore(tools.targetContext, file.path).use { store ->
+            assertEquals("Si riguarda solo dove c'erano volti", setOf("i2"), store.scanned())
+            assertEquals("Anna", store.subjects().single().name)
+            assertTrue(store.seen("i1").isEmpty())
+            val photo = Bitmap.createBitmap(100, 50, Bitmap.Config.ARGB_8888)
+            store.save("i1", photo, listOf(Found(false, android.graphics.RectF(50f, -5f, 75f, 25f), a)), store.groups(false), store.groups(true))
+            val face = store.seen("i1").single()
+            assertEquals("Anna", face.name)
+            assertArrayEquals(floatArrayOf(.5f, 0f, .25f, .5f), face.box, 1e-6f)
+        }
+        file.delete()
+    }
+
+    /** I gruppi del server e quelli del telefono: stesso nome, o stesso aspetto se uno dei due non ha nome. */
+    @Test fun matchesTheServer() {
+        val sum = { n: Int -> FloatArray(3) { if (it == n) 2f else 0f } }
+        val known = People.parse(org.json.JSONObject().put("revision", "4").put("looked", org.json.JSONArray(listOf(7, 8))).put("subjects", org.json.JSONArray(
+            listOf(Triple(1, "Anna", 0), Triple(2, "", 1)).map { (id, name, n) -> org.json.JSONObject().put("id", id).put("animal", false).put("name", name)
+                .put("cover", 7).put("items", org.json.JSONArray(listOf(7, 8))).put("sum", People.pack(sum(n))) })).toString())
+        assertEquals(setOf(7L, 8L), known.looked)
+        assertArrayEquals(sum(0), known.subjects[0].sum, 0f)
+        val groups = known.groups(false)
+        val mine = { name: String, n: Int -> known.match(Subject(9, false, name, null, emptySet()), sum(n), groups)?.id }
+        assertEquals(1L, mine("", 0))
+        assertEquals("Il nome vale più dell'aspetto", 1L, mine("anna", 1))
+        assertEquals("Due nomi diversi sono due persone", null, mine("Bice", 0))
+        assertEquals(2L, mine("Bice", 1))
+        assertEquals(null, mine("", 2))
+        assertEquals("Un animale non è una persona", null, known.match(Subject(9, true, "Anna", null, emptySet()), sum(0), known.groups(true))?.id)
+    }
+
+    @Test fun namesPlaces() {
+        val places = Places(tools.targetContext)
+        assertEquals("Roma", places.at(41.8902, 12.4922))
+        assertEquals("Saturnia (GR)", places.at(42.6480, 11.5120))
+        assertEquals("Parigi (Francia)", places.at(48.8584, 2.2945))
+        assertEquals("Città del Vaticano", places.at(41.9022, 12.4533))
+        assertEquals("", places.at(0.0, 0.0))
+        assertEquals("", places.at(30.0, -40.0))
+        assertEquals(41.8902 to 12.4922, Places.iso6709("+41.8902+012.4922/"))
+        assertEquals(-33.8 to 151.2, Places.iso6709("-33.8+151.2+10.0/"))
+        assertNull(Places.iso6709(""))
+    }
+
     @Test fun trashCountsDaysLeft() {
         val day = 86_400_000L
         assertEquals(30, MediaStoreRepo.daysLeft(30 * day, 0))
