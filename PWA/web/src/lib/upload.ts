@@ -1,5 +1,5 @@
 import { count } from '../../../shared/media.ts'
-import { getStore, NO_ALBUM, refresh, set, toast, TRASH } from './store.ts'
+import { getStore, NO_ALBUM, refresh, set, toast } from './store.ts'
 
 // Photos and videos sent from the browser: from an iPhone or a computer, where there is no D Gallery app.
 
@@ -17,7 +17,7 @@ export function pickFiles() {
 /** Into the open album, or into "Caricamenti". */
 function openAlbum() {
   const { folder } = getStore().route
-  return folder && folder !== TRASH && folder !== NO_ALBUM ? folder : 'Caricamenti'
+  return folder && !folder.startsWith('/') && folder !== NO_ALBUM ? folder : 'Caricamenti'
 }
 
 export const addFiles = (files: File[]) => enqueue(files.map((file) => ({ file, album: openAlbum() })))

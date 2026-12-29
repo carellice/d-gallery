@@ -43,7 +43,7 @@ class GalleryTest {
         val days = (0..60).map { photo.copy(key = "d$it", date = photo.date - it * 86400000L) }
         compose.setContent {
             val scope = androidx.compose.runtime.rememberCoroutineScope()
-            val hub = androidx.compose.runtime.remember { Hub(context, scope).apply { all = days } }
+            val hub = androidx.compose.runtime.remember { Hub(context, scope).apply { gallery = days } }
             Timeline(hub, Route())
         }
         val first = MediaStoreRepo.dayLabel(photo.date)

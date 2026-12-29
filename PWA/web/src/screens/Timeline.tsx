@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { dayLabel, daysLeft, count, duration, type Item } from '../../../shared/media.ts'
-import { getStore, navigate, set, setColumns, thumbUrl, timeline, toggleSelect, TRASH, useStore, type Page, type Route } from '../lib/store.ts'
+import { getStore, navigate, SCREENSHOTS, set, setColumns, thumbUrl, timeline, toggleSelect, TRASH, useStore, type Page, type Route } from '../lib/store.ts'
 import { pickFiles } from '../lib/upload.ts'
 import { Appear, Chip, Gap, GoldButton, gold, Headline, Icon, Pill, Tool, type IconName } from '../components/ui.tsx'
 
@@ -270,10 +270,12 @@ function Empty({ route, bottom }: { route: Route; bottom: number }) {
   const filtered = useStore((s) => s.query !== '' || s.filter !== 0)
   const favorites = route.tab === 2
   const bin = route.folder === TRASH
+  const screenshots = route.folder === SCREENSHOTS
   const [icon, title, word, text]: [IconName, string, string, string] = filtered ? ['photo_library', 'Nessun elemento', 'elemento', '']
     : favorites ? ['favorite_border', 'Le tue preferite', 'preferite', 'Tocca il cuore nel visore per ritrovarle qui.']
       : bin ? ['delete_outline', 'Il cestino è vuoto', 'vuoto', 'Quello che elimini resta qui per 30 giorni.']
-        : ['photo_library', 'Ancora nessuna foto', 'foto', 'Attiva il backup nell’app Android D Gallery, da Opzioni, oppure carica qui foto e video.']
+        : screenshots ? ['screenshot', 'Nessuno screenshot', 'screenshot', 'Le schermate catturate finiscono qui da sole, fuori dalla galleria.']
+          : ['photo_library', 'Ancora nessuna foto', 'foto', 'Attiva il backup nell’app Android D Gallery, da Opzioni, oppure carica qui foto e video.']
   return (
     <div className="fill scroll column" style={{ alignItems: 'center', justifyContent: 'safe center', padding: `24px 24px ${bottom}px`, textAlign: 'center' }}>
       <Appear index={0}><div className="card center" style={{ width: 104, height: 104, borderRadius: 28 }}><Icon name={icon} size={46} color={gold} /></div></Appear>
@@ -282,7 +284,7 @@ function Empty({ route, bottom }: { route: Route; bottom: number }) {
       <Gap h={16} />
       {text && <div className="t-body-m" style={{ maxWidth: 360 }}>{text}</div>}
       {filtered && <GoldButton text="Mostra tutto" filled={false} dense onClick={() => set({ filter: 0, query: '' })} />}
-      {!filtered && !favorites && !bin && <><Gap h={18} /><GoldButton text="Carica foto e video" icon="cloud_upload" onClick={pickFiles} /></>}
+      {!filtered && !favorites && !bin && !screenshots && <><Gap h={18} /><GoldButton text="Carica foto e video" icon="cloud_upload" onClick={pickFiles} /></>}
       {!filtered && favorites && <><Gap h={18} /><GoldButton text="Vai alla galleria" filled={false} dense onClick={() => navigate({ tab: 0, folder: null })} /></>}
     </div>
   )

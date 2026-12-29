@@ -7,7 +7,8 @@ import { monthLabel, dayKey, dayLabel, type Item, type State } from '../../../sh
 // browser, so the app opens at once.
 
 export type Route = { tab: number; folder: string | null }
-export const TRASH = 'cestino'
+/** Pages of the Album tab that are not a folder: the slash keeps them apart from a folder with the same name. */
+export const TRASH = '/cestino', SCREENSHOTS = '/screenshot'
 export const NO_ALBUM = 'Senza album'
 export type Album = { name: string; items: Item[] }
 
@@ -17,7 +18,10 @@ type Store = {
   invite: boolean
   version: string
   /** Newest first, without what is in the trash. */
+  library: Item[]
+  /** The gallery: the library without the screenshots, which have a page of their own. */
   all: Item[]
+  screenshots: Item[]
   trash: Item[]
   albums: Album[]
   loaded: boolean
@@ -54,7 +58,7 @@ export function write(key: string, value: string) {
 }
 
 let store: Store = {
-  session: undefined, invite: false, version: '', all: [], trash: [], albums: [], loaded: false, offline: false, scanning: false,
+  session: undefined, invite: false, version: '', library: [], all: [], screenshots: [], trash: [], albums: [], loaded: false, offline: false, scanning: false,
   folder: '', free: 0, route: { tab: 0, folder: null }, filter: 0, query: '', searching: false,
   columns: Math.min(6, Math.max(2, Number(read('columns') ?? 3) || 3)), selection: new Set(), viewer: null, closing: false, slides: null,
   options: false, confirm: null, intro: read('introSeen') == null, uploading: null, toast: null, update: null,
@@ -92,9 +96,21 @@ export function albumsOf(all: Item[]): Album[] {
   return [...groups].map(([name, items]) => ({ name, items })).sort((a, b) => camera(b) - camera(a) || b.items.length - a.items.length)
 }
 
+/** What a page shows. Always the same array until the library changes. */
+export function itemsOf(s: Store, { tab, folder }: Route): Item[] {
+  if (folder === TRASH) return s.trash
+  if (folder === SCREENSHOTS) return s.screenshots
+  if (folder != null) return s.albums.find((a) => a.name === folder)?.items ?? NOTHING
+  return tab === 2 ? s.library : s.all
+}
+const NOTHING: Item[] = []
+
+export const titleOf = (folder: string) => ({ [TRASH]: 'Cestino', [SCREENSHOTS]: 'Screenshot' })[folder] ?? folder
+
 function rebuild(extra: Partial<Store> = {}) {
   const sorted = [...items.values()].sort((a, b) => b.date - a.date || b.id - a.id)
-  const all = sorted.filter((i) => !i.trashedAt)
+  const library = sorted.filter((i) => !i.trashedAt)
+  const all = library.filter((i) => !i.screenshot)
   const trash = sorted.filter((i) => i.trashedAt).sort((a, b) => b.trashedAt - a.trashedAt)
   const { viewer, selection } = store
   // The open viewer keeps its list: what left the library leaves it too, the rest is the fresh copy.
@@ -102,7 +118,7 @@ function rebuild(extra: Partial<Store> = {}) {
   const left = viewer?.items.map((i) => items.get(i.id)).filter((i): i is Item => i != null && Boolean(i.trashedAt) === Boolean(wasTrash))
   const same = left?.findIndex((i) => i.id === viewer!.items[viewer!.index].id) ?? -1
   set({
-    all, trash, albums: albumsOf(all), loaded: true,
+    library, all, screenshots: library.filter((i) => i.screenshot), trash, albums: albumsOf(all), loaded: true,
     viewer: viewer && left?.length ? { items: left, index: same >= 0 ? same : Math.min(viewer.index, left.length - 1) } : null,
     selection: selection.size ? new Set([...selection].filter((id) => items.has(id))) : selection,
     ...extra,
@@ -168,7 +184,7 @@ export function setSession(username: string | null) {
   items = new Map()
   revision = ''
   if (username) write('user', username)
-  set({ session: username ? { username } : null, all: [], trash: [], albums: [], loaded: false, viewer: null, closing: false, slides: null, options: false, selection: new Set(), route: { tab: 0, folder: null }, searching: false, query: '', filter: 0 })
+  set({ session: username ? { username } : null, library: [], all: [], screenshots: [], trash: [], albums: [], loaded: false, viewer: null, closing: false, slides: null, options: false, selection: new Set(), route: { tab: 0, folder: null }, searching: false, query: '', filter: 0 })
 }
 
 /** The browser keeps no copy of the library after the user logs out. */
@@ -251,7 +267,7 @@ export function toggleSelect(id: number) {
   set({ selection })
 }
 
-export const selected = () => [...store.all, ...store.trash].filter((i) => store.selection.has(i.id))
+export const selected = () => [...store.library, ...store.trash].filter((i) => store.selection.has(i.id))
 
 /** Shows the result at once, then the server confirms it or the library goes back to what the server has. */
 async function change(path: string, list: Item[], patch: (i: Item) => Item | null, done: string, body: object = {}) {

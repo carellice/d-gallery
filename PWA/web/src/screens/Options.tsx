@@ -38,7 +38,7 @@ function Content({ close }: { close: () => void }) {
     await forgetCache()
     setSession(null)
   }
-  const total = s.all.reduce((sum, i) => sum + i.size, 0)
+  const total = s.library.reduce((sum, i) => sum + i.size, 0)
   return (
     <>
       <div className="row">
@@ -74,7 +74,7 @@ function Content({ close }: { close: () => void }) {
       </div>
       <Gap h={14} />
       <div className="card">
-        <OptionRow icon="folder" title="La tua cartella sul server" detail={`${s.folder || '…'} · ${count(s.all.length, 'elemento', 'elementi')}, ${bytes(total)} · ${bytes(s.free)} liberi`} />
+        <OptionRow icon="folder" title="La tua cartella sul server" detail={`${s.folder || '…'} · ${count(s.library.length, 'elemento', 'elementi')}, ${bytes(total)} · ${bytes(s.free)} liberi`} />
         <Line />
         <OptionRow icon="cloud_upload" title="Carica foto e video" detail="Da questo dispositivo, nell’album aperto oppure in Caricamenti" onClick={() => { close(); pickFiles() }} />
         <Line />

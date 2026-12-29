@@ -60,6 +60,8 @@ Il server rilegge la cartella all'avvio e ogni ora; per farlo subito, Opzioni �
 - Dal browser puoi caricare file con il pulsante **Carica** o trascinandoli nella pagina. Trascinando una
   cartella si caricano le foto e i video che contiene, anche nelle sottocartelle: ognuna diventa un album.
 - Il **cestino** tiene foto e video per 30 giorni.
+- Gli **screenshot** si riconoscono da soli (nome, cartella o ciò che scrive l'iPhone) e stanno in una pagina loro, in Album, fuori
+  dalla galleria.
 - I video si vedono come sono, senza conversione: se il browser non conosce il formato, si scaricano.
 - Se il disco delle foto non è collegato, la libreria resta com'è e il server rifiuta gli invii.
 

@@ -72,7 +72,8 @@ private object SecretBox {
 
 /** Una foto come la conosce il server (Item in PWA/shared/media.ts). */
 data class Item(val id: Long, val hash: String, val name: String, val video: Boolean, val date: Long, val album: String,
-    val width: Int, val height: Int, val size: Long, val duration: Long, val mime: String, val favorite: Boolean, val trashedAt: Long)
+    val width: Int, val height: Int, val size: Long, val duration: Long, val mime: String, val favorite: Boolean, val trashedAt: Long,
+    val screenshot: Boolean = false)
 
 /** L'impronta di un file del telefono, valida finché [size] e [modified] non cambiano. */
 data class Link(val size: Long, val modified: Long, val hash: String, val state: String) {
@@ -86,16 +87,20 @@ data class Link(val size: Long, val modified: Long, val hash: String, val state:
 }
 
 /** Copia della libreria del server e impronte dei file del telefono. Fuori dal backup di Android: su un altro telefono non varrebbe. */
-class Store(context: Context, path: String? = File(context.noBackupFilesDir, "server.db").path) : SQLiteOpenHelper(context, path, null, 1) {
+class Store(context: Context, path: String? = File(context.noBackupFilesDir, "server.db").path) : SQLiteOpenHelper(context, path, null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE item(id INTEGER PRIMARY KEY, hash TEXT NOT NULL, name TEXT NOT NULL, video INTEGER NOT NULL, date INTEGER NOT NULL, album TEXT NOT NULL, " +
-            "width INTEGER NOT NULL, height INTEGER NOT NULL, size INTEGER NOT NULL, duration INTEGER NOT NULL, mime TEXT NOT NULL, favorite INTEGER NOT NULL, trashedAt INTEGER NOT NULL)")
+            "width INTEGER NOT NULL, height INTEGER NOT NULL, size INTEGER NOT NULL, duration INTEGER NOT NULL, mime TEXT NOT NULL, favorite INTEGER NOT NULL, trashedAt INTEGER NOT NULL, screenshot INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE TABLE link(media TEXT PRIMARY KEY, size INTEGER NOT NULL, modified INTEGER NOT NULL, hash TEXT NOT NULL, state TEXT NOT NULL DEFAULT '')")
         db.execSQL("CREATE TABLE heart(id INTEGER PRIMARY KEY, favorite INTEGER NOT NULL)") // preferiti ancora da dire al server
         db.execSQL("CREATE TABLE meta(name TEXT PRIMARY KEY, value TEXT NOT NULL)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
+        db.execSQL("ALTER TABLE item ADD COLUMN screenshot INTEGER NOT NULL DEFAULT 0")
+        // Senza revisione il server rimanda tutto, con i campi nuovi; fino ad allora la galleria resta com'era.
+        db.execSQL("DELETE FROM meta WHERE name = 'revision'")
+    }
 
     /** Cambia quando la galleria va ricomposta. */
     val version = MutableStateFlow(0)
@@ -104,10 +109,10 @@ class Store(context: Context, path: String? = File(context.noBackupFilesDir, "se
     fun changed() { version.value++ }
 
     @Synchronized fun items(): List<Item> = cached ?: readableDatabase.rawQuery(
-        "SELECT id, hash, name, video, date, album, width, height, size, duration, mime, favorite, trashedAt FROM item", null).use { c ->
+        "SELECT id, hash, name, video, date, album, width, height, size, duration, mime, favorite, trashedAt, screenshot FROM item", null).use { c ->
         buildList(c.count) {
             while (c.moveToNext()) add(Item(c.getLong(0), c.getString(1), c.getString(2), c.getInt(3) == 1, c.getLong(4), c.getString(5), c.getInt(6), c.getInt(7),
-                c.getLong(8), c.getLong(9), c.getString(10), c.getInt(11) == 1, c.getLong(12)))
+                c.getLong(8), c.getLong(9), c.getString(10), c.getInt(11) == 1, c.getLong(12), c.getInt(13) == 1))
         }
     }.also { cached = it }
 
@@ -154,7 +159,7 @@ class Store(context: Context, path: String? = File(context.noBackupFilesDir, "se
             val name = json.nextName()
             when (name) {
                 "id", "date", "width", "height", "size", "duration", "trashedAt" -> put(name, json.nextLong())
-                "video", "favorite" -> put(name, if (json.nextBoolean()) 1 else 0)
+                "video", "favorite", "screenshot" -> put(name, if (json.nextBoolean()) 1 else 0)
                 "hash", "name", "album", "mime" -> put(name, if (json.peek() == JsonToken.NULL) { json.nextNull(); "" } else json.nextString())
                 else -> json.skipValue()
             }
@@ -475,7 +480,7 @@ class Server private constructor(context: Context) {
         fun media(i: Item, url: String) = Media(
             key = "s${i.id}", uri = Uri.parse("$url/api/media/${i.id}/file?v=${i.hash.take(12)}"), name = i.name, video = i.video, date = i.date,
             bucketId = "", bucket = i.album.ifEmpty { "Senza album" }, width = i.width, height = i.height, size = i.size, duration = i.duration, mime = i.mime,
-            expires = if (i.trashedAt > 0) i.trashedAt + 30 * 86_400_000L else 0, server = i.id, remote = true)
+            expires = if (i.trashedAt > 0) i.trashedAt + 30 * 86_400_000L else 0, server = i.id, remote = true, screenshot = i.screenshot)
 
         /**
          * Telefono e server insieme: ogni foto compare una volta sola. Se sta in tutti e due si mostra quella del telefono,
@@ -498,7 +503,7 @@ class Server private constructor(context: Context) {
                 if (h == null) unread += m.name.lowercase() to m.size
                 if (item != null) shown += item.id
                 // La data del server è quella data dal telefono al primo backup: resta anche dopo averla riscaricata.
-                all += (if (item != null) m.copy(server = item.id, date = item.date) else m).named()
+                all += (if (item != null) m.copy(server = item.id, date = item.date, screenshot = m.screenshot || item.screenshot) else m).named()
             }
             for (i in kept.values) if (i.id !in shown && (i.name.lowercase() to i.size) !in unread) all += media(i, url).named()
             // Scatti dello stesso istante restano nello stesso ordine anche quando passano sul NAS.

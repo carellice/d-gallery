@@ -31,11 +31,15 @@ Dopo aver liberato il telefono, gli originali stanno solo sul disco del server: 
 ## Trova una foto
 
 - **Galleria** mostra gli scatti per giorno. Scegli Tutto, Foto o Video. Tocca la griglia o usa due dita per cambiare la dimensione delle miniature.
-- **Album** raccoglie il cestino, i ricordi degli ultimi dodici mesi con foto, le persone, gli animali e le cartelle.
+- **Album** raccoglie il cestino, gli screenshot, i ricordi degli ultimi dodici mesi con foto, le persone, gli animali e le cartelle.
 - **Preferiti** raccoglie le foto e i video contrassegnati con il cuore.
 - **Cerca** filtra per nome del file, album o mese. Nella pagina Album cerca tra i nomi delle cartelle, delle persone e degli animali.
 
 Quando la griglia contiene più giorni e supera lo schermo, trascina la maniglia a destra. Durante lo scorrimento appare la data completa.
+
+## Screenshot
+
+Le schermate catturate si riconoscono da sole, dal nome del file o dalla cartella. Non si mescolano alle foto: escono dalla Galleria e dai ricordi e si trovano tutte in **Album**, nella pagina **Screenshot**. Tra i preferiti restano visibili. Il backup non cambia: se avevi scelto la loro cartella, continua a salvarla.
 
 ## Persone e animali
 

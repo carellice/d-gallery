@@ -76,6 +76,33 @@ class ServerTest {
         }
     }
 
+    @Test fun screenshotsByNameFolderOrServer() {
+        assertTrue(MediaStoreRepo.looksLikeScreenshot("Screenshot_20260101.png", "Altro"))
+        assertTrue(MediaStoreRepo.looksLikeScreenshot("1.png", "Screenshots"))
+        assertFalse(MediaStoreRepo.looksLikeScreenshot("IMG_1.jpg", "Camera"))
+        val merged = Server.merge(listOf(phone("i1", "a.jpg", 50)), emptyList(), mapOf("i1" to link(1)), listOf(nas(1, "a.jpg", 50).copy(screenshot = true), nas(2, "b.jpg", 40)), url).first
+        assertEquals("Quello che dice il server vale anche per la copia del telefono", listOf(true, false), merged.map { it.screenshot })
+    }
+
+    @Test fun olderLibraryIsKeptAndAskedAgain() {
+        val file = java.io.File(ctx.cacheDir, "vecchio.db")
+        android.database.sqlite.SQLiteDatabase.deleteDatabase(file)
+        try {
+            android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+                db.execSQL("CREATE TABLE item(id INTEGER PRIMARY KEY, hash TEXT NOT NULL, name TEXT NOT NULL, video INTEGER NOT NULL, date INTEGER NOT NULL, album TEXT NOT NULL, " +
+                    "width INTEGER NOT NULL, height INTEGER NOT NULL, size INTEGER NOT NULL, duration INTEGER NOT NULL, mime TEXT NOT NULL, favorite INTEGER NOT NULL, trashedAt INTEGER NOT NULL)")
+                db.execSQL("CREATE TABLE meta(name TEXT PRIMARY KEY, value TEXT NOT NULL)")
+                db.execSQL("INSERT INTO item VALUES(1, 'h1', 'a', 0, 5, 'Mare', 1, 2, 3, 0, 'image/jpeg', 1, 0)")
+                db.execSQL("INSERT INTO meta VALUES('revision', 'e-2')")
+                db.version = 1
+            }
+            Store(ctx, file.path).use { store ->
+                assertEquals(listOf("a"), store.items().map { it.name })
+                assertNull(store.revision)
+            }
+        } finally { android.database.sqlite.SQLiteDatabase.deleteDatabase(file) }
+    }
+
     @Test fun facesFollowThePhotoToTheNas() {
         val box = android.graphics.RectF(10f, 10f, 60f, 60f)
         val photo = Bitmap.createBitmap(80, 80, Bitmap.Config.ARGB_8888)

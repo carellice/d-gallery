@@ -33,6 +33,7 @@ import kotlinx.coroutines.withContext
 
 data class Route(val tab: Int = 0, val folder: String? = null)
 const val TRASH = "cestino"
+const val SCREENSHOTS = "screenshot"
 /** Una persona o un animale con le sue foto ancora in galleria. */
 data class Group(val subject: Subject, val album: Album)
 data class ViewerState(val items: List<Media>, val start: Int)
@@ -61,7 +62,13 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
     var filter by mutableIntStateOf(0)
     var query by mutableStateOf("")
     var searching by mutableStateOf(false)
+    /** Tutto, dal più recente, tranne il cestino. */
     var all by mutableStateOf<List<Media>>(emptyList())
+        private set
+    /** La galleria e gli album: tutto tranne gli screenshot, che hanno la loro pagina. */
+    var gallery by mutableStateOf<List<Media>>(emptyList())
+    var screenshots by mutableStateOf<List<Media>>(emptyList())
+        private set
     var albums by mutableStateOf<List<Album>>(emptyList())
     var trash by mutableStateOf<List<Media>>(emptyList())
     val hasTrash get() = Build.VERSION.SDK_INT >= 30 || server.config != null
@@ -100,6 +107,7 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
     fun folder(id: String?): Album? = when {
         id == null -> null
         id == TRASH -> Album(TRASH, "Cestino", trash)
+        id == SCREENSHOTS -> Album(SCREENSHOTS, "Screenshot", screenshots)
         id.startsWith(Subject.PREFIX) -> groups.find { it.album.id == id }?.album
         else -> albums.find { it.id == id }
     }
@@ -252,8 +260,7 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         loadJob?.cancel()
         if (!granted) {
             phone = emptyList()
-            all = emptyList()
-            albums = emptyList()
+            show(emptyList())
             trash = emptyList()
             groups = emptyList()
             viewer = null
@@ -268,12 +275,12 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
             try {
                 val config = server.config
                 val whole = !partial
-                val (items, folders, bin) = withContext(Dispatchers.IO) {
+                val (items, bin) = withContext(Dispatchers.IO) {
                     val list = MediaStoreRepo.load(context, allowedImages, allowedVideos)
                     // Null: il cestino non si è letto, e non si può dire cosa manca.
                     val binned = runCatching { MediaStoreRepo.trash(context, allowedImages, allowedVideos) }.getOrNull()
                     phone = list
-                    if (config == null) Triple(list, MediaStoreRepo.albums(list), binned.orEmpty())
+                    if (config == null) list to binned.orEmpty()
                     else {
                         if (whole && binned != null) moved(list + binned)
                         val links = server.store.links()
@@ -281,12 +288,12 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
                         unsaved = Backup.todo(list, links, stored, server::saves).count(server::saves)
                         val (merged, bin) = Server.merge(list, binned.orEmpty(), links, stored, config.url)
                         hearts(merged)
-                        Triple(merged, MediaStoreRepo.albums(merged), bin)
+                        merged to bin
                     }
                 }
                 val keys = (items + bin).mapTo(HashSet()) { it.key }
-                all = items
-                albums = folders
+                val (screens, rest) = withContext(Dispatchers.Default) { items.partition { it.screenshot } }
+                show(items, screens, rest, withContext(Dispatchers.Default) { MediaStoreRepo.albums(rest) })
                 trash = bin
                 selection = selection.intersect(keys)
                 viewer = viewer?.let { state ->
@@ -298,13 +305,19 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
             } catch (_: Exception) {
-                all = emptyList()
-                albums = emptyList()
+                show(emptyList())
                 viewer = null
                 failed = true
             }
             loaded = true
         }
+    }
+
+    private fun show(items: List<Media>, screens: List<Media> = emptyList(), rest: List<Media> = emptyList(), folders: List<Album> = emptyList()) {
+        all = items
+        screenshots = screens
+        gallery = rest
+        albums = folders
     }
 
     /** Le foto tolte dal telefono ma ancora sul NAS si portano dietro persone e animali riconosciuti. */

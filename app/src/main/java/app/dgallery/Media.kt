@@ -32,6 +32,7 @@ data class Media(
     val server: Long = 0,
     /** Sta solo sul NAS: [uri] è l'indirizzo dell'originale sul server. */
     val remote: Boolean = false,
+    val screenshot: Boolean = false,
 ) {
     /** Per le griglie e per lo schermo intero: dal NAS arrivano versioni leggere, non l'originale. */
     val tile: Uri get() = version("thumb")
@@ -58,6 +59,11 @@ data class Access(val photos: Boolean, val clips: Boolean, val partial: Boolean)
 }
 
 object MediaStoreRepo {
+    private val screenName = Regex("^(screen[ _-]?shot|schermata|cattura)", RegexOption.IGNORE_CASE)
+    private val screenFolder = Regex("^(screen[ _-]?shots?|schermate|catture di schermo)$", RegexOption.IGNORE_CASE)
+
+    /** Dal nome che telefoni e computer danno alle schermate, o dalla cartella. Stessa regola in PWA/shared/media.ts. */
+    fun looksLikeScreenshot(name: String, folder: String) = screenName.containsMatchIn(name) || screenFolder.matches(folder)
 
     /** Foto e video, dal più recente. Le due tabelle si leggono separate: su Android 8-9 la tabella unica non ha gli album. */
     fun load(context: Context, photos: Boolean, clips: Boolean): List<Media> {
@@ -131,6 +137,7 @@ object MediaStoreRepo {
                     mime = c.getString(mime) ?: if (video) "video/*" else "image/*",
                     expires = if (trashed) c.getLong(cols.lastIndex) * 1000 else 0,
                     modified = c.getLong(modified),
+                    screenshot = !video && looksLikeScreenshot(c.getString(name).orEmpty(), c.getString(bucket).orEmpty()),
                 )
             }
         }

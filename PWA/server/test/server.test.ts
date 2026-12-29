@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSy
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { after, before, test } from 'node:test'
 import sharp from 'sharp'
 import { bytes, dayLabel, daysLeft, duration, type Item, type State } from '../../shared/media.ts'
@@ -26,7 +27,7 @@ async function start() {
 }
 const stop = () => new Promise<void>((resolve) => { server.once('exit', () => resolve()); server.kill() })
 before(start)
-after(async () => { await stop(); rmSync(work, { recursive: true, force: true }) })
+after(async () => { await stop(); rmSync(work, { recursive: true, force: true, maxRetries: 20, retryDelay: 50 }) })
 
 type Client = { cookie: string }
 async function join_(username: string): Promise<Client> {
@@ -40,8 +41,14 @@ const post = async (c: Client, path: string, body: unknown) => {
   return { status: r.status, body: await r.json() as any }
 }
 const state = async (c: Client, since = '') => await (await get(c, `/api/state${since && `?since=${since}`}`)).json() as State
-/** Waits for the thumbnails: on Windows a file being read can't be moved or deleted. */
 const settle = async (c: Client) => { for (const i of (await state(c)).items) await get(c, `/api/media/${i.id}/thumb`) }
+/** On Windows a file that the server is still reading can't be moved or deleted. */
+async function free(work: () => void) {
+  for (let i = 0; ; i++) {
+    try { return work() } catch (e) { if (i === 50) throw e }
+    await new Promise((r) => setTimeout(r, 40))
+  }
+}
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex')
 const photo = (color: string, w = 1200, h = 800) => sharp({ create: { width: w, height: h, channels: 3, background: color } })
   .withExif({ IFD2: { DateTimeOriginal: '2024:05:12 14:30:00', OffsetTimeOriginal: '+02:00' } }).jpeg().toBuffer()
@@ -138,7 +145,7 @@ test('"ok" vale solo se il file è davvero sul disco', async () => {
   assert.equal(await ask(), 'ok')
   writeFileSync(file, body.subarray(0, 100))
   assert.equal(await ask(), 'new')
-  rmSync(file)
+  await free(() => rmSync(file))
   assert.equal(await ask(), 'new')
   assert.equal((await upload(c, body, { name: 'a.jpg', album: 'Camera', hash })).body.state, 'ok')
   assert.equal((await state(c)).items.length, 1)
@@ -196,20 +203,20 @@ test('la cartella del server: file copiati a mano, spostati, tolti, disco non mo
   const { id } = items[0]
   await settle(c)
   await post(c, '/api/favorite', { ids: [id], on: true })
-  renameSync(join(dir, 'Viaggi/Roma/r.jpg'), join(dir, 'Viaggi/spostata.jpg'))
+  await free(() => renameSync(join(dir, 'Viaggi/Roma/r.jpg'), join(dir, 'Viaggi/spostata.jpg')))
   await post(c, '/api/scan', {})
   items = (await state(c)).items
   assert.deepEqual(items.map((i) => [i.id, i.album, i.name, i.favorite]), [[id, 'Viaggi', 'spostata.jpg', true]])
   // The whole folder empty: the library waits for the disk to come back.
-  renameSync(join(dir, 'Viaggi'), join(work, 'staccato'))
-  rmSync(join(dir, '@eaDir'), { recursive: true })
+  await free(() => renameSync(join(dir, 'Viaggi'), join(work, 'staccato')))
+  await free(() => rmSync(join(dir, '@eaDir'), { recursive: true }))
   await post(c, '/api/scan', {})
   assert.equal((await state(c)).items.length, 1)
   assert.equal((await upload(c, await photo('#def'), { name: 'nuova.jpg', album: 'Camera' })).status, 503)
   writeFileSync(join(dir, 'altra.jpg'), await photo('#abc'))
   await post(c, '/api/scan', {})
   assert.deepEqual((await state(c)).items.map((i) => i.name), ['altra.jpg'])
-  renameSync(join(work, 'staccato'), join(dir, 'Viaggi'))
+  await free(() => renameSync(join(work, 'staccato'), join(dir, 'Viaggi')))
   await post(c, '/api/scan', {})
   assert.equal((await state(c)).items.find((i: Item) => i.id === id)?.favorite, true)
 })
@@ -238,6 +245,41 @@ test('video: durata, miniatura e lettura a pezzi', async () => {
   const part = await get(c, `/api/media/${id}/file`, { range: 'bytes=10-19' })
   assert.equal(part.status, 206)
   assert.deepEqual(Buffer.from(await part.arrayBuffer()), body.subarray(10, 20))
+})
+
+test('screenshot: dal nome, dalla cartella o da ciò che scrive l’iPhone', async () => {
+  const c = await join_('schermi')
+  const iphone = await sharp({ create: { width: 300, height: 600, channels: 3, background: '#123' } }).withExif({ IFD2: { UserComment: 'Screenshot' } }).jpeg().toBuffer()
+  await upload(c, iphone, { hash: sha(iphone), name: 'IMG_0001.jpg' })
+  let i = 0
+  for (const [name, album] of [['Screenshot_20260101.jpg', ''], ['Schermata 2026-01-01 alle 10.00.00.jpg', 'Desktop'], ['1.jpg', 'Screenshots'], ['IMG_0002.jpg', 'Camera']]) {
+    const body = await photo(`#00${++i}`)
+    await upload(c, body, { hash: sha(body), name, album })
+  }
+  let all: Item[] = []
+  for (let n = 0; n < 50 && all.filter((x) => x.screenshot).length < 4; n++) {
+    all = (await state(c)).items
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  assert.deepEqual(all.filter((x) => !x.screenshot).map((x) => x.name), ['IMG_0002.jpg'])
+})
+
+test('una libreria di una versione precedente si aggiorna da sola', async () => {
+  const c = await join_('vecchia')
+  const body = await photo('#777')
+  await upload(c, body, { hash: sha(body), name: 'Screenshot_1.jpg' })
+  await settle(c)
+  const before = await state(c)
+  const users = join(work, 'data', 'users')
+  const id = readdirSync(users).sort((a, b) => Number(b) - Number(a))[0]
+  await stop()
+  const db = new DatabaseSync(join(users, id, 'dgallery.db'))
+  for (const column of ['read', 'screenshot']) db.exec(`ALTER TABLE media DROP COLUMN ${column}`)
+  db.close()
+  await start()
+  const now = await state(c, before.revision)
+  assert.equal(now.reset, true) // the phones and the browsers download the new fields
+  assert.deepEqual(now.items, before.items)
 })
 
 test('tutto resta dopo un riavvio', async () => {

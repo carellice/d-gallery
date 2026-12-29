@@ -20,6 +20,7 @@ export type Item = {
   favorite: boolean
   /** 0, or when it went to the trash. */
   trashedAt: number
+  screenshot: boolean
 }
 
 export type State = {
@@ -37,6 +38,10 @@ export type State = {
 
 /** Days in the trash before the server deletes the file, like Android's own trash. */
 export const TRASH_DAYS = 30
+
+/** Screenshots by the name that phones and computers give them, or by their folder. Same rule in Media.kt. */
+export const looksLikeScreenshot = (name: string, album: string) =>
+  /^(screen[ _-]?shot|schermata|cattura)/i.test(name) || /^(screen[ _-]?shots?|schermate|catture di schermo)$/i.test(album)
 
 // --- texts (MediaStoreRepo in Media.kt) --------------------------------------------------------
 

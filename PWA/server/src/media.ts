@@ -7,7 +7,7 @@ import type { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
 import sharp, { type Sharp } from 'sharp'
-import { TRASH_DAYS, type Item } from '../../shared/media.ts'
+import { looksLikeScreenshot, TRASH_DAYS, type Item } from '../../shared/media.ts'
 import * as data from './db.ts'
 
 // The files of the account: what they are, their thumbnails, uploads, trash and the scan of the folder.
@@ -39,10 +39,12 @@ export class MediaError extends Error {
 export function item(row: data.Row): Item {
   const path = row.path ?? ''
   const folder = dirname(path)
+  const album = folder === '.' ? '' : basename(folder)
   return {
     id: Number(row.id), hash: row.hash, name: basename(path), video: row.video === 1, date: row.date,
-    album: folder === '.' ? '' : basename(folder), width: row.width, height: row.height, size: row.size,
+    album, width: row.width, height: row.height, size: row.size,
     duration: row.duration, mime: typeOf(path) ?? 'application/octet-stream', favorite: row.favorite === 1, trashedAt: row.trashedAt,
+    screenshot: row.video === 0 && (row.screenshot === 1 || looksLikeScreenshot(basename(path), album)),
   }
 }
 
@@ -79,9 +81,12 @@ export async function sha256(file: string): Promise<string> {
   return hash.digest('hex')
 }
 
-/** When the photo was taken, from the EXIF block: DateTimeOriginal with its time zone, if the camera wrote it. */
-export function exifDate(exif: Buffer | undefined): number | null {
-  if (!exif) return null
+type Exif = { date: number | null; screenshot: boolean }
+
+/** What the EXIF block says: when the photo was taken, with its time zone if the camera wrote it, and whether it is a screenshot. */
+export function readExif(exif: Buffer | undefined): Exif {
+  const out: Exif = { date: null, screenshot: false }
+  if (!exif) return out
   try {
     const tiff = exif.subarray(exif.toString('latin1', 0, 4) === 'Exif' ? 6 : 0)
     const little = tiff.toString('latin1', 0, 2) === 'II'
@@ -95,16 +100,18 @@ export function exifDate(exif: Buffer | undefined): number | null {
     const main = u32(4)
     const sub = entry(main, 0x8769)
     const ifd = sub == null ? null : u32(sub + 8)
+    // iPhone: the name is that of any other photo, the comment is not. The first 8 bytes are the character set.
+    const comment = ifd == null ? null : entry(ifd, 0x9286)
+    out.screenshot = comment != null && tiff.toString('latin1', u32(comment + 8), u32(comment + 8) + u32(comment + 4)).includes('Screenshot')
     const taken = (ifd != null && text(entry(ifd, 0x9003))) || text(entry(main, 0x0132))
     const m = /^(\d{4}):(\d\d):(\d\d) (\d\d:\d\d:\d\d)/.exec(taken)
-    if (!m || Number(m[1]) < 1900) return null
+    if (!m || Number(m[1]) < 1900) return out
     // Without a time zone it is the time of the server, which lives where its owner lives.
     const offset = ifd == null ? '' : text(entry(ifd, 0x9011))
     const time = Date.parse(`${m[1]}-${m[2]}-${m[3]}T${m[4]}${/^[+-]\d\d:\d\d$/.test(offset) ? offset : ''}`)
-    return Number.isNaN(time) ? null : time
-  } catch {
-    return null // cut or damaged block
-  }
+    if (!Number.isNaN(time)) out.date = time
+  } catch { /* cut or damaged block: what was read so far is good */ }
+  return out
 }
 
 type Facts = { width: number; height: number; duration: number; date: number | null }
@@ -130,7 +137,7 @@ async function facts(file: string, video: boolean): Promise<Facts> {
   if (video) return heavy(() => probe(file))
   const m = await sharp(file, { failOn: 'none' }).metadata().catch(() => null)
   if (!m) return { ...(await heavy(() => probe(file))), duration: 0 }
-  return { width: m.autoOrient.width, height: m.autoOrient.height, duration: 0, date: exifDate(m.exif) }
+  return { width: m.autoOrient.width, height: m.autoOrient.height, duration: 0, date: readExif(m.exif).date }
 }
 
 // --- thumbnails and previews ---------------------------------------------------------------------
@@ -193,14 +200,38 @@ export async function preview(row: data.Row, side: number): Promise<Buffer | nul
     .catch(() => null)
 }
 
-/** Thumbnails of the new files, made before anybody asks for them. */
+/** Raise it when read() learns something new: every library is looked at again, a file at a time. */
+const READ = 1
+
+/** What takes time to know about a file: its thumbnail, made before anybody asks for it, and what is written inside. */
+async function read(row: data.Row) {
+  await thumb(row)
+  const file = fileOf(row)
+  if (!file) return
+  const exif = row.video ? null : await heavy(async () => readExif((await sharp(file, { failOn: 'none' }).metadata()).exif)).catch(() => null)
+  const now = data.byId(row.id)
+  if (now?.hash !== row.hash) return // it changed, or went away, while it was being read
+  const found = { screenshot: exif?.screenshot ? 1 : 0 }
+  data.update([row.id], { ...found, read: READ }, (Object.keys(found) as (keyof typeof found)[]).every((k) => found[k] === now[k]))
+}
+
+const queues = new Map<number, Set<number>>()
+
+/** Reads new files, after an upload or a scan: one at a time for each account. */
 function warm(ids: number[]) {
+  const user = data.currentUserId()
+  const running = queues.get(user)
+  const queue = running ?? new Set<number>()
+  for (const id of ids) queue.add(id)
+  if (running || !queue.size) return
+  queues.set(user, queue)
   void (async () => {
-    for (const id of ids) {
+    for (const id of queue) { // it also reaches the ids added in the meantime
+      queue.delete(id)
       const row = data.byId(id)
-      if (row) await thumb(row)
+      if (row && row.read < READ) await read(row)
     }
-  })().catch(() => null) // the account may be gone in the meantime
+  })().catch(() => null).finally(() => queues.delete(user)) // the account may be gone in the meantime
 }
 
 // --- uploads ---------------------------------------------------------------------------------------
@@ -324,7 +355,7 @@ export async function upload(body: Readable, u: Upload): Promise<Check> {
     const lost = data.byHash(hash).find((r) => r.state !== 'erased')
     if (lost) {
       rmSync(thumbFile(lost.id), { force: true })
-      data.update([lost.id], { ...row, favorite: lost.favorite || row.favorite, state: 'ok', trashedAt: 0 })
+      data.update([lost.id], { ...row, read: 0, favorite: lost.favorite || row.favorite, state: 'ok', trashedAt: 0 })
     }
     const id = lost?.id ?? data.insert(row)
     warm([id])
@@ -397,7 +428,6 @@ async function scanNow() {
   }
   const vanished = [...known.values()].filter((r) => !files.has(r.path!) && !existsSync(join(data.root(), r.path!)))
   const lost = new Map(vanished.map((r) => [r.hash, r]))
-  const fresh: number[] = []
   for (const [path, f] of files) {
     const row = known.get(path)
     if (row && row.size === f.size && row.mtime === f.mtime) {
@@ -424,14 +454,13 @@ async function scanNow() {
       const fields = { hash, path, ...f, video: video ? 1 : 0, date: found.date ?? f.mtime, width: found.width, height: found.height, duration: found.duration }
       if (row) {
         rmSync(thumbFile(row.id), { force: true })
-        data.update([row.id], { ...fields, state: 'ok' })
-        fresh.push(row.id)
-      } else fresh.push(data.insert({ ...fields, favorite: 0 }))
+        data.update([row.id], { ...fields, read: 0, state: 'ok' })
+      } else data.insert({ ...fields, favorite: 0 })
     } catch (e) {
       console.error(`${path} non letto:`, (e as Error).message)
     }
   }
   const missing = [...lost.values()].filter((r) => r.state === 'ok').map((r) => r.id)
   if (missing.length) data.update(missing, { state: 'missing' })
-  warm(fresh)
+  warm(data.unread(READ).map((r) => r.id))
 }

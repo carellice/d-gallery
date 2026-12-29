@@ -1,13 +1,14 @@
 import { useMemo, useRef } from 'react'
 import { count, monthLabel, type Item } from '../../../shared/media.ts'
-import { navigate, set, thumbUrl, TRASH, useStore } from '../lib/store.ts'
-import { Appear, Bouncy, Gap, Pill, Shelf } from '../components/ui.tsx'
+import { navigate, SCREENSHOTS, set, thumbUrl, TRASH, useStore } from '../lib/store.ts'
+import { Appear, Bouncy, Gap, gold, Icon, Pill, type IconName } from '../components/ui.tsx'
 
 /** Trash, memories, folders (Grid.kt Folders). People and animals are recognized on the phone and stay there. */
 export function Folders({ bottom }: { bottom: number }) {
   const all = useStore((s) => s.all)
   const albums = useStore((s) => s.albums)
   const trash = useStore((s) => s.trash)
+  const screenshots = useStore((s) => s.screenshots)
   const query = useStore((s) => s.query.trim().toLowerCase())
   const memories = useMemo(() => {
     const months = new Map<string, Item[]>()
@@ -27,8 +28,10 @@ export function Folders({ bottom }: { bottom: number }) {
   return (
     <div className="fill scroll" style={{ padding: `4px 20px ${bottom}px` }}>
       {!query && (
-        <Shelf icon="delete_outline" title="Cestino" open={() => navigate({ tab: 1, folder: TRASH })}
-          detail={trash.length ? `${count(trash.length, 'elemento', 'elementi')} · restano 30 giorni` : 'Vuoto · gli elementi restano 30 giorni'} />
+        <div className="folders quick">
+          <Quick icon="delete_outline" title="Cestino" detail={trash.length ? count(trash.length, 'elemento', 'elementi') : 'Vuoto'} open={() => navigate({ tab: 1, folder: TRASH })} />
+          {screenshots.length > 0 && <Quick icon="screenshot" title="Screenshot" detail={count(screenshots.length, 'elemento', 'elementi')} open={() => navigate({ tab: 1, folder: SCREENSHOTS })} />}
+        </div>
       )}
       {!query && memories.length > 0 && (
         <section style={{ paddingTop: 20 }}>
@@ -67,5 +70,15 @@ export function Folders({ bottom }: { bottom: number }) {
       </div>
       {query && !folders.length && <div className="t-body-m" style={{ padding: 40, textAlign: 'center' }}>Nessuna cartella con questo nome</div>}
     </div>
+  )
+}
+
+/** A page of the app that is not a folder, two in a row on a phone (Grid.kt Quick). */
+function Quick({ icon, title, detail, open }: { icon: IconName; title: string; detail: string; open: () => void }) {
+  return (
+    <Bouncy onClick={open} press={0.97} className="card" style={{ padding: '13px 14px 12px', borderRadius: 22 }}>
+      <div className="row" style={{ gap: 10 }}><Icon name={icon} size={22} color={gold} /><span className="t-title-m ellipsis">{title}</span></div>
+      <div className="t-body-s ellipsis" style={{ paddingTop: 4 }}>{detail}</div>
+    </Bouncy>
   )
 }

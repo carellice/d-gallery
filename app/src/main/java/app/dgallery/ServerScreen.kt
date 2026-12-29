@@ -83,7 +83,7 @@ internal fun ServerCard(h: Hub, allowBackup: () -> Unit) {
 }
 
 private fun folderNames(h: Hub): String = if (h.server.everything) "Tutte, anche quelle nuove" else
-    (listOf("Camera") + h.albums.map { it.name }.filter { it.lowercase() in h.server.folders }).distinctBy { it.lowercase() }.joinToString(", ")
+    (listOf("Camera") + h.all.map { it.bucket }.distinct().filter { it.lowercase() in h.server.folders }).distinctBy { it.lowercase() }.joinToString(", ")
 
 /** Collega il server; quando è collegato, le cartelle da salvare. */
 @Composable

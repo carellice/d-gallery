@@ -65,8 +65,8 @@ private fun Empty(h: Hub) {
 @Composable
 fun Folders(h: Hub) {
     val folders = remember(h.albums, h.query) { h.albums.filter { it.name.matchesText(h.query) } }
-    val groups by produceState<List<List<Media>>?>(null, h.all) {
-        val source = h.all
+    val groups by produceState<List<List<Media>>?>(null, h.gallery) {
+        val source = h.gallery
         value = withContext(Dispatchers.Default) {
             source.filterNot { it.video }.groupBy { YearMonth.from(MediaStoreRepo.day(it.date)) }.values.take(12)
         }
@@ -74,13 +74,17 @@ fun Folders(h: Hub) {
     val memories = groups ?: return
     val subjects = remember(h.groups, h.query) { h.groups.filter { h.query.isBlank() || it.subject.name.matchesText(h.query) } }
     val browsing = h.query.isBlank()
-    if (folders.isEmpty() && subjects.isEmpty() && (!browsing || h.trash.isEmpty())) { Empty(h); return }
+    if (folders.isEmpty() && subjects.isEmpty() && (!browsing || h.trash.isEmpty() && h.screenshots.isEmpty())) { Empty(h); return }
     LazyVerticalGrid(GridCells.Adaptive(150.dp), contentPadding = PaddingValues(20.dp, 4.dp, 20.dp, gridBottom()),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // In cima: sotto persone e cartelle non si troverebbe.
-        if (browsing && h.hasTrash) item(key = "Cestino", span = { GridItemSpan(maxLineSpan) }) {
-            Shelf(Icons.Rounded.DeleteOutline, "Cestino",
-                if (h.trash.isEmpty()) "Vuoto · gli elementi restano 30 giorni" else count(h.trash.size, "elemento", "elementi") + " · restano 30 giorni") { h.navigate(Route(1, TRASH)) }
+        // In cima: sotto persone e cartelle non si troverebbero.
+        if (browsing) {
+            if (h.hasTrash) item(key = "Cestino") {
+                Quick(Icons.Rounded.DeleteOutline, "Cestino", if (h.trash.isEmpty()) "Vuoto" else count(h.trash.size, "elemento", "elementi")) { h.navigate(Route(1, TRASH)) }
+            }
+            if (h.screenshots.isNotEmpty()) item(key = "Screenshot") {
+                Quick(Icons.Rounded.Screenshot, "Screenshot", count(h.screenshots.size, "elemento", "elementi")) { h.navigate(Route(1, SCREENSHOTS)) }
+            }
         }
         if (browsing && memories.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
             Column(Modifier.padding(top = 8.dp)) {
@@ -153,6 +157,18 @@ private fun Face(group: Group, modifier: Modifier, open: () -> Unit) {
     }
 }
 
+/** Una pagina che non è una cartella: due per riga sul telefono. */
+@Composable
+private fun Quick(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, detail: String, open: () -> Unit) {
+    Column(Modifier.press(.97f, onClick = open).fillMaxWidth().card(22.dp).padding(14.dp, 13.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(icon, null, Modifier.size(22.dp), DF.Primary)
+            Text(title, Modifier.padding(start = 10.dp), DF.Text, style = type.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Text(detail, Modifier.padding(top = 4.dp), DF.Muted, style = type.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
 /** Riquadro largo quanto la pagina, tra i ricordi e le cartelle. */
 @Composable
 private fun Shelf(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, detail: String, open: (() -> Unit)? = null) {
@@ -195,7 +211,7 @@ internal fun timeline(source: List<Media>, favorites: Set<String>?, q: String, k
 
 @Composable
 fun Timeline(h: Hub, route: Route) {
-    val source = if (route.folder == null) h.all else h.folder(route.folder)?.items.orEmpty()
+    val source = if (route.folder != null) h.folder(route.folder)?.items.orEmpty() else if (route.tab == 2) h.all else h.gallery
     val favorites = h.favorites.takeIf { route.tab == 2 }
     val query = h.query
     val kind = h.filter

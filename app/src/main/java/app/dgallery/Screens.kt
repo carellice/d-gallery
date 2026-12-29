@@ -117,7 +117,7 @@ private fun Header(h: Hub) {
         folder != null -> count(folder.items.size, "elemento", "elementi")
         h.route.tab == 1 -> count(h.albums.size, "cartella", "cartelle")
         h.route.tab == 2 -> remember(h.all, h.favorites) { count(h.all.count(h::isFavorite), "elemento", "elementi") }
-        else -> count(h.all.size, "elemento", "elementi") + (Backup.progress?.let { " · backup $it" } ?: if (h.server.paused) " · backup in pausa" else "")
+        else -> count(h.gallery.size, "elemento", "elementi") + (Backup.progress?.let { " · backup $it" } ?: if (h.server.paused) " · backup in pausa" else "")
     }
     Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp).heightIn(min = 84.dp),
         verticalAlignment = Alignment.CenterVertically) {
@@ -165,7 +165,7 @@ private fun Header(h: Hub) {
                         val items = when {
                             h.route.folder != null -> folder?.items.orEmpty()
                             h.route.tab == 2 -> h.all.filter(h::isFavorite)
-                            else -> h.all
+                            else -> h.gallery
                         }
                         if (items.isEmpty()) h.toast = "Nessun elemento da mostrare"
                         else h.slides = Slides(title, items)
@@ -206,6 +206,10 @@ private fun Sidebar(h: Hub, selecting: Boolean) {
         if (h.hasTrash) Entry(h.route.folder == TRASH, { h.navigate(Route(1, TRASH)) }) { tint ->
             Icon(Icons.Rounded.DeleteOutline, null, Modifier.padding(horizontal = 4.dp).size(24.dp), tint)
             Text("Cestino", Modifier.padding(start = 10.dp), tint, style = type.labelLarge)
+        }
+        if (h.screenshots.isNotEmpty()) Entry(h.route.folder == SCREENSHOTS, { h.navigate(Route(1, SCREENSHOTS)) }) { tint ->
+            Icon(Icons.Rounded.Screenshot, null, Modifier.padding(horizontal = 4.dp).size(24.dp), tint)
+            Text("Screenshot", Modifier.padding(start = 10.dp), tint, style = type.labelLarge)
         }
         h.albums.take(10).forEach { a ->
             Entry(h.route.folder == a.id, { h.navigate(Route(1, a.id)) }) { tint ->

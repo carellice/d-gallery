@@ -23,16 +23,22 @@ CREATE TABLE IF NOT EXISTS media (
   size INTEGER NOT NULL, mtime INTEGER NOT NULL, video INTEGER NOT NULL, date INTEGER NOT NULL,
   width INTEGER NOT NULL, height INTEGER NOT NULL, duration INTEGER NOT NULL,
   favorite INTEGER NOT NULL DEFAULT 0, trashedAt INTEGER NOT NULL DEFAULT 0,
-  state TEXT NOT NULL DEFAULT 'ok', rev INTEGER NOT NULL);
+  state TEXT NOT NULL DEFAULT 'ok', rev INTEGER NOT NULL,
+  read INTEGER NOT NULL DEFAULT 0, screenshot INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS index_media_hash ON media (hash);
 CREATE INDEX IF NOT EXISTS index_media_rev ON media (rev);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
 `
 
+// Columns added after 1.1.0: a library made before gets them when it opens.
+const added = { read: 'INTEGER NOT NULL DEFAULT 0', screenshot: 'INTEGER NOT NULL DEFAULT 0' }
+
 export type Row = {
   id: number; hash: string; path: string | null; size: number; mtime: number; video: number; date: number
   width: number; height: number; duration: number; favorite: number; trashedAt: number
   state: 'ok' | 'missing' | 'erased'; rev: number
+  /** Which version of media.read() has looked inside the file: 0 is none. */
+  read: number; screenshot: number
 }
 
 // --- accounts: every account has its own database, picked per request -------------------------
@@ -56,6 +62,11 @@ function open(owner: Owner): UserData {
   const db = new DatabaseSync(join(dir, 'dgallery.db'))
   db.exec('PRAGMA journal_mode = WAL;')
   db.exec(schema)
+  const columns = new Set((db.prepare('PRAGMA table_info(media)').all() as { name: string }[]).map((c) => c.name))
+  const missing = Object.entries(added).filter(([name]) => !columns.has(name))
+  for (const [name, type] of missing) db.exec(`ALTER TABLE media ADD COLUMN ${name} ${type}`)
+  // The clients hold copies without the new fields: with another epoch they download everything again.
+  if (missing.length) db.exec("DELETE FROM meta WHERE key = 'epoch'")
   db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('epoch', ?)").run(randomBytes(6).toString('hex'))
   const { value: epoch } = db.prepare("SELECT value FROM meta WHERE key = 'epoch'").get() as { value: string }
   const { rev } = db.prepare('SELECT COALESCE(MAX(rev), 0) AS rev FROM media').get() as { rev: number }
@@ -93,16 +104,21 @@ export const rows = () => all('SELECT * FROM media')
 export const hasFiles = () => all("SELECT * FROM media WHERE state = 'ok' LIMIT 1").length > 0
 export const byId = (id: number): Row | undefined => all('SELECT * FROM media WHERE id = ?', id)[0]
 export const byPath = (path: string): Row | undefined => all('SELECT * FROM media WHERE path = ?', path)[0]
+/** Files that this version of the server has not looked inside yet, newest first. */
+export const unread = (version: number) => all("SELECT * FROM media WHERE state = 'ok' AND read < ? ORDER BY date DESC", version)
 export const byHash = (hash: string) => all('SELECT * FROM media WHERE hash = ? ORDER BY id', hash)
 
 export type Fields = Partial<Omit<Row, 'id' | 'rev'>>
 
-/** Every write stamps the rows with a new revision: clients ask only for what changed since theirs. */
-export function update(ids: number[], fields: Fields) {
+/**
+ * Every write stamps the rows with a new revision: clients ask only for what changed since theirs.
+ * With [quiet] there is nothing new to show, and nobody downloads the rows again.
+ */
+export function update(ids: number[], fields: Fields, quiet = false) {
   const { db } = user()
-  const rev = ++user().rev
+  const rev = quiet ? null : ++user().rev
   const keys = Object.keys(fields) as (keyof Fields)[]
-  const query = db.prepare(`UPDATE media SET ${keys.map((k) => `${k} = ?`).join(', ')}, rev = ? WHERE id = ?`)
+  const query = db.prepare(`UPDATE media SET ${keys.map((k) => `${k} = ?`).join(', ')}, rev = COALESCE(?, rev) WHERE id = ?`)
   db.exec('BEGIN')
   try {
     for (const id of ids) query.run(...keys.map((k) => fields[k] as string | number | null), rev, id)
@@ -113,7 +129,7 @@ export function update(ids: number[], fields: Fields) {
   }
 }
 
-export function insert(fields: Omit<Row, 'id' | 'rev' | 'trashedAt' | 'state'>): number {
+export function insert(fields: Omit<Row, 'id' | 'rev' | 'trashedAt' | 'state' | 'read' | 'screenshot'>): number {
   const rev = ++user().rev
   const keys = [...Object.keys(fields), 'rev']
   return Number(user().db.prepare(`INSERT INTO media (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`)
