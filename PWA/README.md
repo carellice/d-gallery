@@ -66,6 +66,8 @@ Il server rilegge la cartella all'avvio e ogni ora; per farlo subito, Opzioni �
   per tutti i dispositivi. Dal browser si vedono in Album e si possono rinominare. Serve l'app 4.2.0 o successiva.
 - **Luoghi**, in Album, raggruppa foto e video per il posto in cui sono stati fatti. Il nome viene da un elenco sul
   server ([GeoNames](https://www.geonames.org), CC BY 4.0): nessuna posizione esce da casa.
+- **Pulizia**, in Album, mette insieme le foto quasi uguali e propone la migliore da tenere. Le altre vanno nel cestino
+  solo quando lo dici tu.
 - I video si vedono come sono, senza conversione: se il browser non conosce il formato, si scaricano.
 - Se il disco delle foto non è collegato, la libreria resta com'è e il server rifiuta gli invii.
 

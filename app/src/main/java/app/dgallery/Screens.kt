@@ -65,6 +65,7 @@ fun Library(h: Hub, request: () -> Unit) {
                                 }
                                 route == Route(1) -> Folders(h)
                                 route.folder == PLACES -> PlacesPage(h)
+                                route.folder == CLEANUP -> CleanupPage(h)
                                 else -> Timeline(h, route)
                             }
                         }
@@ -115,6 +116,7 @@ private fun Header(h: Hub) {
     val title = folder?.name ?: sections[h.route.tab].first
     val detail = when {
         !h.loaded -> ""
+        h.route.folder == CLEANUP -> count(h.similar.size, "gruppo di foto simili", "gruppi di foto simili")
         h.route.folder == PLACES -> count(h.places.size, "posto", "posti")
         folder != null -> count(folder.items.size, "elemento", "elementi")
         h.route.tab == 1 -> count(h.albums.size, "cartella", "cartelle")
@@ -162,7 +164,7 @@ private fun Header(h: Hub) {
                 if (bin && h.trash.isNotEmpty()) {
                     Tool(Icons.Rounded.DeleteForever, "Svuota cestino", DF.Error) { h.erase(h.trash) }
                 }
-                if (h.route != Route(1) && h.route.folder != PLACES && !bin && h.all.isNotEmpty()) {
+                if (h.route != Route(1) && h.route.folder != PLACES && h.route.folder != CLEANUP && !bin && h.all.isNotEmpty()) {
                     Tool(Icons.Rounded.Slideshow, "Presentazione", DF.Primary) {
                         val items = when {
                             h.route.folder != null -> folder?.items.orEmpty()
@@ -173,7 +175,7 @@ private fun Header(h: Hub) {
                         else h.slides = Slides(title, items)
                     }
                 }
-                Tool(Icons.Rounded.Search, "Cerca") { h.searching = true }
+                if (h.route.folder != CLEANUP) Tool(Icons.Rounded.Search, "Cerca") { h.searching = true }
                 Tool(Icons.Rounded.Tune, "Opzioni") { h.infoOpen = true }
             }
         }
@@ -212,6 +214,10 @@ private fun Sidebar(h: Hub, selecting: Boolean) {
         if (h.screenshots.isNotEmpty()) Entry(h.route.folder == SCREENSHOTS, { h.navigate(Route(1, SCREENSHOTS)) }) { tint ->
             Icon(Icons.Rounded.Screenshot, null, Modifier.padding(horizontal = 4.dp).size(24.dp), tint)
             Text("Screenshot", Modifier.padding(start = 10.dp), tint, style = type.labelLarge)
+        }
+        if (h.gallery.isNotEmpty()) Entry(h.route.folder == CLEANUP, { h.navigate(Route(1, CLEANUP)) }) { tint ->
+            Icon(Icons.Rounded.CleaningServices, null, Modifier.padding(horizontal = 4.dp).size(24.dp), tint)
+            Text("Pulizia", Modifier.padding(start = 10.dp), tint, style = type.labelLarge)
         }
         if (h.places.isNotEmpty()) Entry(h.route.folder == PLACES, { h.navigate(Route(1, PLACES)) }) { tint ->
             Icon(Icons.Rounded.Place, null, Modifier.padding(horizontal = 4.dp).size(24.dp), tint)

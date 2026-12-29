@@ -133,6 +133,15 @@ input::-webkit-search-cancel-button { display: none; }
 .handle.drag .grip { background: var(--primary); color: var(--on-primary); }
 
 /* --- albums --- */
+.similar { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 6px; padding: 12px 0; }
+.similar > * { position: relative; aspect-ratio: 1; border-radius: 14px; overflow: hidden; background: var(--surface-higher); }
+.similar img { opacity: .4; transition: opacity 260ms; }
+.similar .on img { opacity: 1; }
+.similar .on { box-shadow: 0 0 0 2px var(--primary); }
+.similar .mark, .similar .best { position: absolute; display: flex; align-items: center; border-radius: 99px; background: #050505c7; }
+.similar .mark { top: 6px; right: 6px; width: 24px; height: 24px; justify-content: center; color: var(--error); }
+.similar .on .mark { color: var(--on-primary); background: linear-gradient(135deg, var(--primary), var(--primary-strong)); }
+.similar .best { left: 6px; bottom: 6px; gap: 3px; padding: 2px 8px 2px 5px; color: var(--primary); }
 .folders { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
 
 /* --- viewer --- */

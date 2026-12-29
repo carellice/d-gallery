@@ -34,6 +34,7 @@ Native sources: `app/src/main/java/app/dgallery/`. Web files: `PWA/web/src/`.
 | Photo and video editor | Editor.kt, Export.kt | | omitted |
 | People and animals: rows in Album, page, names | Grid.kt `Face`, Screens.kt `NameDialog` | `screens/Folders.tsx`, `App.tsx` `NameForm` | verified; the phones look for the faces, `server/src/faces.ts` keeps the groups |
 | Places | Grid.kt `PlacesPage`, Places.kt | `screens/Folders.tsx` `Places`, `server/src/places.ts` | verified |
+| Cleanup: similar photos, the best one | Cleanup.kt | `screens/Cleanup.tsx`, `server/src/look.ts`, `similar()` in `shared/media.ts` | verified; the same rules are written twice, with the same test in both |
 
 ## Android app on the server (4.0.0)
 

@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import { api, ApiError } from './api.ts'
-import { monthLabel, dayKey, dayLabel, type Faces, type Item, type State } from '../../../shared/media.ts'
+import { monthLabel, dayKey, dayLabel, similar, type Faces, type Item, type State } from '../../../shared/media.ts'
 
 // The Hub of the Android app (Hub.kt): the library, what is open on screen, the actions.
 // The library comes from the server (GET /api/state, then only the changes) and a copy stays in the
@@ -8,7 +8,7 @@ import { monthLabel, dayKey, dayLabel, type Faces, type Item, type State } from 
 
 export type Route = { tab: number; folder: string | null }
 /** Pages of the Album tab that are not a folder: the slash keeps them apart from a folder with the same name. */
-export const TRASH = '/cestino', SCREENSHOTS = '/screenshot', PLACES = '/luoghi'
+export const TRASH = '/cestino', SCREENSHOTS = '/screenshot', PLACES = '/luoghi', CLEANUP = '/pulizia'
 /** One place, one person: the name or the id follows. */
 const PLACE = `${PLACES}/`, PERSON = '/persona/'
 export const NO_ALBUM = 'Senza album'
@@ -122,7 +122,7 @@ export const personFolder = (id: number) => PERSON + id
 export function titleOf(s: Store, folder: string): string {
   if (folder.startsWith(PLACE)) return folder.slice(PLACE.length)
   if (folder.startsWith(PERSON)) return personOf(s, folder)?.name || 'Senza nome'
-  return { [TRASH]: 'Cestino', [SCREENSHOTS]: 'Screenshot', [PLACES]: 'Luoghi' }[folder] ?? folder
+  return { [TRASH]: 'Cestino', [SCREENSHOTS]: 'Screenshot', [PLACES]: 'Luoghi', [CLEANUP]: 'Pulizia' }[folder] ?? folder
 }
 
 /** The places, the fullest first. */
@@ -135,6 +135,27 @@ function placesOf(all: Item[]): Album[] {
     else groups.set(i.place, [i])
   }
   return [...groups].map(([name, items]) => ({ name, items })).sort((a, b) => b.items.length - a.items.length || a.name.localeCompare(b.name))
+}
+
+/** The groups of similar photos that the user wants to keep as they are, by id. */
+const keptKey = () => `kept.${store.session?.username.toLowerCase()}`
+let clean: { all: Item[]; user: string; groups: Item[][] } = { all: NOTHING, user: '', groups: [] }
+
+/** Photos almost the same, the best one first (shared/media.ts). Worked out again only when the library changes. */
+export function similarOf(s: Store): Item[][] {
+  const user = s.session?.username ?? ''
+  if (clean.all !== s.all || clean.user !== user) {
+    const kept = (JSON.parse(read(keptKey()) ?? '[]') as number[][]).map((ids) => new Set(ids))
+    clean = { all: s.all, user, groups: similar(s.all).filter((g) => !kept.some((ids) => g.every((i) => ids.has(i.id)))) }
+  }
+  return clean.groups
+}
+
+/** This group doesn't come back, unless another similar photo arrives. */
+export function keepAll(group: Item[]) {
+  write(keptKey(), JSON.stringify([...JSON.parse(read(keptKey()) ?? '[]') as number[][], group.map((i) => i.id)]))
+  clean = { ...clean, groups: clean.groups.filter((g) => g !== group) }
+  set({})
 }
 
 let subjects: Faces['subjects'] = []

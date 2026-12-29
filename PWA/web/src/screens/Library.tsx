@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { animate, AnimatePresence, motion, useMotionValue, useTransform } from 'framer-motion'
 import { count } from '../../../shared/media.ts'
-import { back, download, erase, favorite, itemsOf, navigate, personOf, PLACES, restore, SCREENSHOTS, selected, set, share, thumbUrl, titleOf, toast, trash as toTrash, TRASH, useStore, type Route } from '../lib/store.ts'
+import { back, download, erase, favorite, CLEANUP, itemsOf, navigate, personOf, PLACES, restore, SCREENSHOTS, selected, set, share, similarOf, thumbUrl, titleOf, toast, trash as toTrash, TRASH, useStore, type Route } from '../lib/store.ts'
 import { addDropped, pickFiles } from '../lib/upload.ts'
 import { Action, Bouncy, danger, Field, gold, Headline, Icon, Logo, muted, ProgressLine, Shelf, Tool, type IconName } from '../components/ui.tsx'
 import { ease, spring, tween } from '../components/motion.ts'
+import { Cleanup } from './Cleanup.tsx'
 import { Folders, Places } from './Folders.tsx'
 import { pageKey, Timeline } from './Timeline.tsx'
 
@@ -62,7 +63,7 @@ export function Library() {
                 center: { x: 0, opacity: 1, transition: { x: tween(460, ease.reveal), opacity: tween(300, undefined, 60) } },
                 exit: (d: number) => ({ x: `${d * -8.3}%`, opacity: 0, pointerEvents: 'none' as const, transition: { x: tween(300), opacity: tween(160) } }),
               }}>
-              {!loaded ? <Skeleton offline={offline} /> : route.tab === 1 && route.folder == null ? <Folders bottom={bottom} /> : route.folder === PLACES ? <Places bottom={bottom} /> : <Timeline route={route} source={source} bottom={bottom} />}
+              {!loaded ? <Skeleton offline={offline} /> : route.tab === 1 && route.folder == null ? <Folders bottom={bottom} /> : route.folder === PLACES ? <Places bottom={bottom} /> : route.folder === CLEANUP ? <Cleanup bottom={bottom} /> : <Timeline route={route} source={source} bottom={bottom} />}
             </motion.div>
           </AnimatePresence>
         </div>
@@ -100,9 +101,11 @@ function Header() {
   const title = useStore((s) => (route.folder != null ? titleOf(s, route.folder) : sections[route.tab][0]))
   const person = useStore((s) => personOf(s, route.folder))
   const places = useStore((s) => s.places.length)
+  const inCleanup = route.folder === CLEANUP
+  const similar = useStore((s) => (inCleanup ? similarOf(s).length : 0))
   /** A page of folders, not of photos. */
-  const shelves = route.tab === 1 && (route.folder == null || route.folder === PLACES)
-  const detail = !loaded ? '' : route.folder === PLACES ? count(places, 'posto', 'posti') : route.tab === 1 && route.folder == null ? count(albums.length, 'cartella', 'cartelle') : count(items.length, 'elemento', 'elementi')
+  const shelves = route.tab === 1 && (route.folder == null || route.folder === PLACES || inCleanup)
+  const detail = !loaded ? '' : inCleanup ? count(similar, 'gruppo di foto simili', 'gruppi di foto simili') : route.folder === PLACES ? count(places, 'posto', 'posti') : route.tab === 1 && route.folder == null ? count(albums.length, 'cartella', 'cartelle') : count(items.length, 'elemento', 'elementi')
   return (
     <header className="row" style={{ minHeight: 84, padding: '0 14px 0 20px', flexShrink: 0 }}>
       {selection.size > 0 ? (
@@ -129,8 +132,8 @@ function Header() {
           {!inBin && !shelves && source.length > 0 && (
             <Tool icon="slideshow" label="Presentazione" color={gold} onClick={() => (items.length ? set({ slides: { name: title, items } }) : toast('Nessun elemento da mostrare'))} />
           )}
-          {!inBin && !person && <Tool icon="cloud_upload" label="Carica" onClick={pickFiles} />}
-          <Tool icon="search" label="Cerca" onClick={() => set({ searching: true })} />
+          {!inBin && !person && !inCleanup && <Tool icon="cloud_upload" label="Carica" onClick={pickFiles} />}
+          {!inCleanup && <Tool icon="search" label="Cerca" onClick={() => set({ searching: true })} />}
           <Tool icon="tune" label="Opzioni" onClick={() => set({ options: true })} />
         </>
       )}
@@ -153,7 +156,7 @@ function Sidebar({ selecting }: { selecting: boolean }) {
       <div className="row" style={{ padding: '10px 6px', marginBottom: 10 }}><Logo size={38} /><div className="t-title-l" style={{ paddingLeft: 12 }}>D Gallery</div></div>
       {sections.map(([name, icon], i) => entry(name, route.tab === i && route.folder == null, { tab: i, folder: null }, <Icon name={icon} style={{ margin: '0 4px' }} />, name))}
       <div className="t-title-m" style={{ padding: '20px 0 6px 10px' }}>Album</div>
-      {([[TRASH, 'delete_outline', 'Cestino'], [SCREENSHOTS, 'screenshot', 'Screenshot'], ...(places ? [[PLACES, 'place', 'Luoghi']] : [])] as [string, IconName, string][]).map(([folder, icon, name]) =>
+      {([[TRASH, 'delete_outline', 'Cestino'], [SCREENSHOTS, 'screenshot', 'Screenshot'], [CLEANUP, 'cleaning_services', 'Pulizia'], ...(places ? [[PLACES, 'place', 'Luoghi']] : [])] as [string, IconName, string][]).map(([folder, icon, name]) =>
         entry(folder, route.folder === folder, { tab: 1, folder }, <Icon name={icon} style={{ margin: '0 4px' }} />, name))}
       {albums.slice(0, 10).map((a) => entry(`a${a.name}`, route.folder === a.name, { tab: 1, folder: a.name },
         <img src={thumbUrl(a.items[0])} alt="" width={36} height={36} style={{ borderRadius: 10, objectFit: 'cover', flexShrink: 0 }} />, a.name))}

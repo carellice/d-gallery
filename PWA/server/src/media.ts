@@ -10,6 +10,7 @@ import sharp, { type Sharp } from 'sharp'
 import { looksLikeScreenshot, TRASH_DAYS, type Box, type Item } from '../../shared/media.ts'
 import * as data from './db.ts'
 import * as faces from './faces.ts'
+import { lookAt } from './look.ts'
 import { placeAt } from './places.ts'
 
 // The files of the account: what they are, their thumbnails, uploads, trash and the scan of the folder.
@@ -46,7 +47,7 @@ export function item(row: data.Row): Item {
     id: Number(row.id), hash: row.hash, name: basename(path), video: row.video === 1, date: row.date,
     album, width: row.width, height: row.height, size: row.size,
     duration: row.duration, mime: typeOf(path) ?? 'application/octet-stream', favorite: row.favorite === 1, trashedAt: row.trashedAt,
-    place: row.place, screenshot: row.video === 0 && (row.screenshot === 1 || looksLikeScreenshot(basename(path), album)),
+    place: row.place, look: row.look, quality: row.quality, screenshot: row.video === 0 && (row.screenshot === 1 || looksLikeScreenshot(basename(path), album)),
   }
 }
 
@@ -246,9 +247,10 @@ async function read(row: data.Row) {
   const file = fileOf(row)
   if (!file) return
   const inside: Partial<Facts & Exif> | null = await facts(file, row.video === 1).catch(() => null)
+  const seen = row.video ? null : await heavy(async () => lookAt(await picture(file, false), row.width * row.height / 1e6)).catch(() => null)
   const now = data.byId(row.id)
   if (now?.hash !== row.hash) return // it changed, or went away, while it was being read
-  const found = { screenshot: inside?.screenshot ? 1 : 0, place: inside?.spot ? placeAt(...inside.spot) : '' }
+  const found = { screenshot: inside?.screenshot ? 1 : 0, place: inside?.spot ? placeAt(...inside.spot) : '', look: seen?.look ?? '', quality: seen?.quality ?? 0 }
   data.update([row.id], { ...found, read: READ }, (Object.keys(found) as (keyof typeof found)[]).every((k) => found[k] === now[k]))
 }
 
@@ -410,7 +412,7 @@ export function erase(ids: number[]) {
     if (!row?.trashedAt || row.state === 'erased') continue
     if (row.path) rmSync(join(data.root(), row.path), { force: true })
     rmSync(thumbFile(id), { force: true })
-    data.update([id], { state: 'erased', path: null, trashedAt: 0, favorite: 0, place: '' })
+    data.update([id], { state: 'erased', path: null, trashedAt: 0, favorite: 0, place: '', look: '', quality: 0 })
     faces.forget([id])
   }
 }

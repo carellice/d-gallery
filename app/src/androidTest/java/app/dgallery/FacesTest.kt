@@ -114,6 +114,39 @@ class FacesTest {
         assertNull(Places.iso6709(""))
     }
 
+    /** Le stesse regole provate in PWA/server/test/server.test.ts. */
+    @Test fun groupsSimilarPhotos() {
+        val a = "0123456789abcdef0f1e2d3c4b5a6978808080"; val b = "fedcba9876543210f0e1d2c3b4a59687808080"
+        fun flip(look: String, bits: Int): String {
+            var n = java.math.BigInteger(look.take(32), 16)
+            for (i in 0 until bits) n = n.flipBit(i * 37 % 128)
+            return n.toString(16).padStart(32, '0') + look.drop(32)
+        }
+        fun shot(id: Int, look: String, minute: Long, quality: Float = 1f, w: Int = 4000, h: Int = 3000, video: Boolean = false) =
+            Media("i$id", android.net.Uri.EMPTY, "$id", video, minute * 60_000, "", "", w, h, 5, 0, "", look = look, quality = quality)
+        fun ids(vararg items: Media, favorites: Set<String> = emptySet()) = Similar.groups(items.toList(), favorites).map { g -> g.map { it.name.toInt() } }
+        assertEquals(listOf(listOf(2, 1, 4)), ids(shot(1, a, 0), shot(2, flip(a, 20), 1, 3f), shot(3, b, 2), shot(4, flip(a, 5), 3)))
+        assertEquals(listOf(listOf(1, 2)), ids(shot(1, a, 0), shot(2, a, 1, 3f), favorites = setOf("i1")))
+        assertTrue(ids(shot(1, a, 0), shot(2, flip(a, 20), 60)).isEmpty())
+        assertEquals("Una copia ha qualsiasi data", listOf(listOf(1, 2)), ids(shot(1, a, 0), shot(2, flip(a, 5), 9999, .4f, 1200, 1600)))
+        assertTrue("Un ritaglio non è una copia", ids(shot(1, a, 0), shot(2, a, 9999, w = 3000)).isEmpty())
+        assertTrue("Colori diversi", ids(shot(1, a, 0), shot(2, a.take(32) + "ff8080", 9999)).isEmpty())
+        assertTrue(ids(shot(1, a, 0), shot(2, "", 0), shot(3, "", 0), shot(4, a, 0, video = true)).isEmpty())
+        assertEquals(listOf(listOf(3, 4), listOf(1, 2)), ids(*listOf(0, 20, 40, 60).mapIndexed { i, bits -> shot(i + 1, flip(a, bits), i.toLong()) }.toTypedArray()))
+    }
+
+    /** L'impronta calcolata qui e quella del server (PWA/server/src/look.ts, sulla stessa foto) sono la stessa foto. */
+    @Test fun looksLikeOnTheServer() {
+        val photo = photo("cat0")
+        val (look, quality) = Similar.look(photo, photo.width * photo.height / 1e6)
+        val server = "abeba325649630682350baac6904a508946f57"
+        val different = (0 until 32).sumOf { (look[it].digitToInt(16) xor server[it].digitToInt(16)).countOneBits() }
+        assertTrue("$look: $different bit", different <= 2)
+        assertEquals(7.35f, quality, .3f)
+        val blurred = Bitmap.createScaledBitmap(Bitmap.createScaledBitmap(photo, photo.width / 4, photo.height / 4, true), photo.width, photo.height, true)
+        assertTrue("Sfocata vale meno", Similar.look(blurred, photo.width * photo.height / 1e6).second < quality / 2)
+    }
+
     @Test fun trashCountsDaysLeft() {
         val day = 86_400_000L
         assertEquals(30, MediaStoreRepo.daysLeft(30 * day, 0))

@@ -24,7 +24,8 @@ CREATE TABLE IF NOT EXISTS media (
   width INTEGER NOT NULL, height INTEGER NOT NULL, duration INTEGER NOT NULL,
   favorite INTEGER NOT NULL DEFAULT 0, trashedAt INTEGER NOT NULL DEFAULT 0,
   state TEXT NOT NULL DEFAULT 'ok', rev INTEGER NOT NULL,
-  read INTEGER NOT NULL DEFAULT 0, screenshot INTEGER NOT NULL DEFAULT 0, place TEXT NOT NULL DEFAULT '');
+  read INTEGER NOT NULL DEFAULT 0, screenshot INTEGER NOT NULL DEFAULT 0, place TEXT NOT NULL DEFAULT '',
+  look TEXT NOT NULL DEFAULT '', quality REAL NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS index_media_hash ON media (hash);
 CREATE INDEX IF NOT EXISTS index_media_rev ON media (rev);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
@@ -36,14 +37,17 @@ CREATE TABLE IF NOT EXISTS looked (media INTEGER PRIMARY KEY);
 `
 
 // Columns added after 1.1.0: a library made before gets them when it opens.
-const added = { read: 'INTEGER NOT NULL DEFAULT 0', screenshot: 'INTEGER NOT NULL DEFAULT 0', place: "TEXT NOT NULL DEFAULT ''" }
+const added = {
+  read: 'INTEGER NOT NULL DEFAULT 0', screenshot: 'INTEGER NOT NULL DEFAULT 0', place: "TEXT NOT NULL DEFAULT ''",
+  look: "TEXT NOT NULL DEFAULT ''", quality: 'REAL NOT NULL DEFAULT 0',
+}
 
 export type Row = {
   id: number; hash: string; path: string | null; size: number; mtime: number; video: number; date: number
   width: number; height: number; duration: number; favorite: number; trashedAt: number
   state: 'ok' | 'missing' | 'erased'; rev: number
   /** Which version of media.read() has looked inside the file: 0 is none. */
-  read: number; screenshot: number; place: string
+  read: number; screenshot: number; place: string; look: string; quality: number
 }
 
 // --- accounts: every account has its own database, picked per request -------------------------
@@ -70,8 +74,8 @@ function open(owner: Owner): UserData {
   const columns = new Set((db.prepare('PRAGMA table_info(media)').all() as { name: string }[]).map((c) => c.name))
   const missing = Object.entries(added).filter(([name]) => !columns.has(name))
   for (const [name, type] of missing) db.exec(`ALTER TABLE media ADD COLUMN ${name} ${type}`)
-  // The clients hold copies without the new fields: with another epoch they download everything again.
-  if (missing.length) db.exec("DELETE FROM meta WHERE key = 'epoch'")
+  // Every file is read again to fill the new fields, and the clients, with another epoch, download everything again.
+  if (missing.length) db.exec("UPDATE media SET read = 0; DELETE FROM meta WHERE key = 'epoch'")
   db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('epoch', ?)").run(randomBytes(6).toString('hex'))
   const { value: epoch } = db.prepare("SELECT value FROM meta WHERE key = 'epoch'").get() as { value: string }
   const { rev } = db.prepare('SELECT COALESCE(MAX(rev), 0) AS rev FROM media').get() as { rev: number }
@@ -140,7 +144,7 @@ export function update(ids: number[], fields: Fields, quiet = false) {
   transaction(() => { for (const id of ids) query.run(...keys.map((k) => fields[k] as string | number | null), rev, id) })
 }
 
-export function insert(fields: Omit<Row, 'id' | 'rev' | 'trashedAt' | 'state' | 'read' | 'screenshot' | 'place'>): number {
+export function insert(fields: Omit<Row, 'id' | 'rev' | 'trashedAt' | 'state' | 'read' | 'screenshot' | 'place' | 'look' | 'quality'>): number {
   const rev = ++user().rev
   const keys = [...Object.keys(fields), 'rev']
   return Number(user().db.prepare(`INSERT INTO media (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`)

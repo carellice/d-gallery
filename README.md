@@ -31,7 +31,7 @@ Dopo aver liberato il telefono, gli originali stanno solo sul disco del server: 
 ## Trova una foto
 
 - **Galleria** mostra gli scatti per giorno. Scegli Tutto, Foto o Video. Tocca la griglia o usa due dita per cambiare la dimensione delle miniature.
-- **Album** raccoglie il cestino, gli screenshot, i luoghi, i ricordi degli ultimi dodici mesi con foto, le persone, gli animali e le cartelle.
+- **Album** raccoglie il cestino, gli screenshot, i luoghi, la pulizia, i ricordi degli ultimi dodici mesi con foto, le persone, gli animali e le cartelle.
 - **Preferiti** raccoglie le foto e i video contrassegnati con il cuore.
 - **Cerca** filtra per nome del file, album, luogo o mese. Nella pagina Album cerca tra i nomi delle cartelle, delle persone e degli animali.
 
@@ -44,6 +44,12 @@ Le schermate catturate si riconoscono da sole, dal nome del file o dalla cartell
 ## Luoghi
 
 In **Album**, la pagina **Luoghi** raggruppa le foto e i video per il posto in cui sono stati fatti: Roma, Saturnia, Parigi. Il posto viene dalla posizione scritta dalla fotocamera nel file, e si vede anche nei dettagli. Il nome si trova con un elenco dentro l’app e dentro il server: le coordinate non vanno a nessun servizio esterno. Foto e video senza posizione restano fuori dalla pagina.
+
+## Pulizia
+
+In **Album**, la pagina **Pulizia** mette insieme le foto quasi uguali: gli scatti della stessa scena fatti a pochi minuti l’uno dall’altro e le copie della stessa foto, anche rimpicciolite. In ogni gruppo propone la **Migliore**, cioè la più nitida e grande; una foto tra i preferiti viene sempre tenuta. Tocca le miniature per decidere cosa resta, oppure **Confronta** per guardarle a schermo intero. **Elimina** toglie le altre del gruppo, **Tieni solo le migliori** fa lo stesso con tutti i gruppi, **Tieni tutte** nasconde un gruppo che ti va bene così. Quello che elimini passa dal cestino, come sempre. Screenshot e video restano fuori.
+
+Il confronto avviene sul telefono e, per le foto sul NAS, sul tuo server.
 
 ## Persone e animali
 

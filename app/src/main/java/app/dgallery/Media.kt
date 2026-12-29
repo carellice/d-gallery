@@ -35,6 +35,9 @@ data class Media(
     val screenshot: Boolean = false,
     /** Dove è stata fatta, "" se non si sa. */
     val place: String = "",
+    /** Che aspetto ha la foto e quanto è nitida (Cleanup.kt), vuoto finché non la si è guardata. */
+    val look: String = "",
+    val quality: Float = 0f,
 ) {
     /** Per le griglie e per lo schermo intero: dal NAS arrivano versioni leggere, non l'originale. */
     val tile: Uri get() = version("thumb")

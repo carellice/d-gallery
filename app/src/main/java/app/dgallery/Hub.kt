@@ -21,6 +21,7 @@ import coil3.SingletonImageLoader
 import coil3.request.CachePolicy
 import coil3.request.ImageRequest
 import coil3.request.allowHardware
+import coil3.size.Precision
 import coil3.toBitmap
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -38,6 +39,7 @@ const val SCREENSHOTS = "screenshot"
 const val PLACES = "luoghi"
 /** Un luogo solo: segue il nome. */
 const val PLACE = "luogo:"
+const val CLEANUP = "pulizia"
 /** Una persona o un animale con le sue foto ancora in galleria. */
 data class Group(val subject: Subject, val album: Album)
 data class ViewerState(val items: List<Media>, val start: Int)
@@ -76,6 +78,8 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
     var albums by mutableStateOf<List<Album>>(emptyList())
     /** Dove sono state fatte le foto e i video della galleria, dal posto con più elementi. */
     var places by mutableStateOf<List<Album>>(emptyList())
+    /** Foto quasi uguali, con la migliore per prima, tranne i gruppi da tenere interi. */
+    var similar by mutableStateOf<List<List<Media>>>(emptyList())
     var trash by mutableStateOf<List<Media>>(emptyList())
     val hasTrash get() = Build.VERSION.SDK_INT >= 30 || server.config != null
     var loaded by mutableStateOf(false)
@@ -115,6 +119,7 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         id == TRASH -> Album(TRASH, "Cestino", trash)
         id == SCREENSHOTS -> Album(SCREENSHOTS, "Screenshot", screenshots)
         id == PLACES -> Album(PLACES, "Luoghi", emptyList())
+        id == CLEANUP -> Album(CLEANUP, "Pulizia", emptyList())
         id.startsWith(PLACE) -> places.find { it.id == id }
         id.startsWith(Subject.PREFIX) -> groups.find { it.album.id == id }?.album
         else -> albums.find { it.id == id }
@@ -278,8 +283,9 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
     }
 
     /** La foto, o il primo fotogramma del video, già dritta e abbastanza grande per i volti. */
-    private suspend fun picture(m: Media): Bitmap? = SingletonImageLoader.get(context).execute(
-        ImageRequest.Builder(context).data(m.screen).size(1280).allowHardware(false)
+    private suspend fun picture(m: Media, side: Int = 1280, exact: Boolean = false): Bitmap? = SingletonImageLoader.get(context).execute(
+        ImageRequest.Builder(context).data(m.screen).size(side).allowHardware(false)
+            .apply { if (exact) precision(Precision.EXACT) }
             .memoryCachePolicy(CachePolicy.DISABLED).diskCachePolicy(CachePolicy.DISABLED).build()).image?.toBitmap()
 
     fun navigate(next: Route) {
@@ -348,7 +354,7 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
                 val (items, bin) = withContext(Dispatchers.IO) {
                     val read = facts.all()
                     val list = MediaStoreRepo.load(context, allowedImages, allowedVideos)
-                        .map { m -> read[m.key]?.takeIf { it.of(m) }?.place?.let { m.copy(place = it) } ?: m }
+                        .map { m -> read[m.key]?.takeIf { it.of(m) }?.let { m.copy(place = it.place.orEmpty(), look = it.look.orEmpty(), quality = it.quality) } ?: m }
                     // Null: il cestino non si è letto, e non si può dire cosa manca.
                     val binned = runCatching { MediaStoreRepo.trash(context, allowedImages, allowedVideos) }.getOrNull()
                     phone = list
@@ -379,6 +385,7 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
                 failed = false
                 if (!recognize || scanJob?.isActive == true) arrange() else scan()
                 look()
+                tidy()
             } catch (cancel: kotlinx.coroutines.CancellationException) {
                 throw cancel
             } catch (_: Exception) {
@@ -401,21 +408,56 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
     private val facts by lazy { Facts(context) }
     private var lookJob: Job? = null
 
-    /** Legge dentro i file che stanno solo sul telefono dove sono stati fatti; degli altri lo dice il server. */
+    /** Guarda i file che stanno solo sul telefono: dove sono stati fatti e che aspetto hanno. Degli altri lo dice il server. */
     private fun look() {
         if (lookJob?.isActive == true) return
         lookJob = scope.launch(Dispatchers.IO) {
-            if (!Access.originals(context)) return@launch
             val read = facts.all()
-            val todo = all.filter { m -> m.server == 0L && read[m.key]?.takeIf { it.of(m) }?.place == null }
-            if (todo.isEmpty()) return@launch
-            val places = Places(context)
-            todo.forEach { m ->
-                ensureActive()
-                facts.put(m.key, Fact(m.size, m.modified, Places.spot(context, m)?.let { places.at(it.first, it.second) }.orEmpty()))
+            fun known(m: Media) = read[m.key]?.takeIf { it.of(m) }
+            // Il luogo si legge in un attimo: prima quello, di tutti.
+            val unplaced = if (Access.originals(context)) all.filter { it.server == 0L && known(it)?.place == null } else emptyList()
+            if (unplaced.isNotEmpty()) {
+                val places = Places(context)
+                unplaced.forEach { m ->
+                    ensureActive()
+                    facts.place(m, Places.spot(context, m)?.let { places.at(it.first, it.second) }.orEmpty())
+                }
+                withContext(Dispatchers.Main) { reload() }
             }
-            withContext(Dispatchers.Main) { reload() }
+            all.filter { !it.remote && !it.video && !it.screenshot && it.look.isEmpty() && known(it)?.look == null }.chunked(200).forEach { part ->
+                part.forEach { m ->
+                    ensureActive()
+                    val side = minOf(Similar.SIDE, maxOf(m.width, m.height)).takeIf { it > 0 } ?: Similar.SIDE
+                    val (look, quality) = picture(m, side, exact = true)?.let { Similar.look(it, m.width.toDouble() * m.height / 1e6) } ?: ("" to 0f)
+                    facts.look(m, look, quality)
+                }
+                withContext(Dispatchers.Main) { reload() }
+            }
         }
+    }
+
+    private var tidyJob: Job? = null
+    private fun kept() = prefs.getStringSet("kept", emptySet())!!
+
+    /** Come si riconosce una foto da tenere: vale anche quando dal telefono passa sul NAS. */
+    private fun mark(m: Media) = "${m.size}-${m.date}"
+
+    private fun tidy() {
+        tidyJob?.cancel()
+        val items = gallery
+        val hearts = favorites
+        tidyJob = scope.launch {
+            similar = withContext(Dispatchers.Default) {
+                val kept = kept().map { it.split(",").toSet() }
+                Similar.groups(items, hearts).filter { g -> kept.none { marks -> g.all { mark(it) in marks } } }
+            }
+        }
+    }
+
+    /** Questo gruppo non torna, a meno che non arrivi un'altra foto simile. */
+    fun keepAll(group: List<Media>) {
+        prefs.edit().putStringSet("kept", kept() + group.joinToString(",", transform = ::mark)).apply()
+        similar = similar - setOf(group)
     }
 
     /** Le foto tolte dal telefono ma ancora sul NAS si portano dietro persone e animali riconosciuti. */

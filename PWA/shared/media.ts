@@ -23,6 +23,10 @@ export type Item = {
   screenshot: boolean
   /** Where it was taken, "Saturnia (GR)" or "Parigi (Francia)"; "" when nobody knows. */
   place: string
+  /** What the photo looks like (server/src/look.ts), "" for the videos and until the server has looked. */
+  look: string
+  /** How sharp and large it is: only good to choose among similar photos. */
+  quality: number
 }
 
 export type State = {
@@ -64,6 +68,72 @@ export const TRASH_DAYS = 30
 /** Screenshots by the name that phones and computers give them, or by their folder. Same rule in Media.kt. */
 export const looksLikeScreenshot = (name: string, album: string) =>
   /^(screen[ _-]?shot|schermata|cattura)/i.test(name) || /^(screen[ _-]?shots?|schermate|catture di schermo)$/i.test(album)
+
+// --- similar photos (Cleanup.kt) -----------------------------------------------------------------
+
+/** Different bits, out of 128: the same scene shot again, and a copy of the same photo. Two unrelated photos have 45 or more. */
+const SCENE = 26, COPY = 7
+/** Shots of the same scene are close in time. */
+const PAUSE = 10 * 60_000
+
+type Seen = { item: Item; bits: number[]; color: number[] }
+
+function pop(n: number): number {
+  n -= (n >>> 1) & 0x55555555
+  n = (n & 0x33333333) + ((n >>> 2) & 0x33333333)
+  return Math.imul((n + (n >>> 4)) & 0x0f0f0f0f, 0x01010101) >>> 24
+}
+const distance = (a: Seen, b: Seen) => a.bits.reduce((sum, n, i) => sum + pop(n ^ b.bits[i]), 0)
+/** A copy may be smaller or compressed again, but it has the same shape and the same colors. */
+const copies = (a: Seen, b: Seen) => distance(a, b) <= COPY && a.color.every((n, i) => Math.abs(n - b.color[i]) <= 12) &&
+  Math.abs(shape(a.item) - shape(b.item)) < 0.03
+/** The same for a photo and for its rotated copy: a phone may not know which side is up. */
+const shape = (i: Item) => Math.log(Math.max(i.width, i.height) / Math.min(i.width, i.height))
+
+/**
+ * The photos that are almost the same, together: the best one first, then the others by date. The favorites come before
+ * any other, then the sharpest. A group is compared with its first shot only, or a slow turn of the camera would chain
+ * together two views that have nothing in common.
+ */
+export function similar(items: Item[]): Item[][] {
+  const photos = items.filter((i) => i.look && !i.video && !i.trashedAt && i.width && i.height).sort((a, b) => a.date - b.date || a.id - b.id)
+    .map((item): Seen => ({ item, bits: [0, 8, 16, 24].map((at) => parseInt(item.look.slice(at, at + 8), 16) | 0), color: [32, 34, 36].map((at) => parseInt(item.look.slice(at, at + 2), 16)) }))
+  const groups: Seen[][] = []
+  let open: Seen[][] = []
+  for (const photo of photos) {
+    open = open.filter((g) => photo.item.date - g.at(-1)!.item.date <= PAUSE)
+    const near = open.map((g) => ({ g, d: distance(g[0], photo) })).filter((x) => x.d <= SCENE).sort((a, b) => a.d - b.d)[0]
+    if (near) near.g.push(photo)
+    else {
+      const g = [photo]
+      open.push(g)
+      groups.push(g)
+    }
+  }
+  // Copies can have any date. With 7 different bits at most, at least one of the 8 pieces of 16 bits is the same.
+  const buckets = new Map<number, Seen[][]>()
+  const merged = new Set<Seen[]>()
+  for (const group of groups) {
+    const keys = group[0].bits.flatMap((n, i) => [n >>> 16, n & 0xffff].map((v, k) => (i * 2 + k) * 65536 + v)).filter((k) => k % 65536 !== 0 && k % 65536 !== 65535)
+    const twin = keys.flatMap((k) => buckets.get(k) ?? []).find((g) => copies(g[0], group[0]))
+    if (twin) {
+      twin.push(...group)
+      merged.add(group)
+      continue
+    }
+    for (const k of keys) {
+      const bucket = buckets.get(k)
+      if (bucket) bucket.push(group)
+      else buckets.set(k, [group])
+    }
+  }
+  const best = (a: Item, b: Item) => Number(b.favorite) - Number(a.favorite) || b.quality - a.quality || b.size - a.size || a.id - b.id
+  return groups.filter((g) => g.length > 1 && !merged.has(g)).map((g) => {
+    const list = g.map((s) => s.item)
+    const first = [...list].sort(best)[0]
+    return [first, ...list.filter((i) => i !== first).sort((a, b) => a.date - b.date || a.id - b.id)]
+  }).sort((a, b) => b[0].date - a[0].date)
+}
 
 // --- texts (MediaStoreRepo in Media.kt) --------------------------------------------------------
 

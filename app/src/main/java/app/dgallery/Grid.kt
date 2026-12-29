@@ -91,6 +91,9 @@ fun Folders(h: Hub) {
             if (h.places.isNotEmpty()) item(key = "Luoghi") {
                 Quick(Icons.Rounded.Place, "Luoghi", count(h.places.size, "posto", "posti")) { h.navigate(Route(1, PLACES)) }
             }
+            if (h.gallery.isNotEmpty()) item(key = "Pulizia") {
+                Quick(Icons.Rounded.CleaningServices, "Pulizia", if (h.similar.isEmpty()) "Nessun doppione" else count(h.similar.size, "gruppo simile", "gruppi simili")) { h.navigate(Route(1, CLEANUP)) }
+            }
         }
         if (browsing && memories.isNotEmpty()) item(span = { GridItemSpan(maxLineSpan) }) {
             Column(Modifier.padding(top = 8.dp)) {
@@ -374,7 +377,7 @@ private fun Tile(m: Media, h: Hub, modifier: Modifier, open: () -> Unit) {
 
 // Track only mounted tiles. After paging, return to the current item, not the first one.
 @Composable
-private fun thumbnail(h: Hub, item: Media): Modifier {
+internal fun thumbnail(h: Hub, item: Media): Modifier {
     val slot = remember(item.key) { arrayOfNulls<LayoutCoordinates>(1) }
     DisposableEffect(item.key) {
         onDispose {

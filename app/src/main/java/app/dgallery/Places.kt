@@ -79,25 +79,29 @@ class Places(context: Context) {
     }
 }
 
-/** Ciò che si è letto dentro un file del telefono, valido finché [size] e [modified] non cambiano. [place] null: senza permesso non si sa. */
-data class Fact(val size: Long, val modified: Long, val place: String?) {
+/** Ciò che si è letto dentro un file del telefono, valido finché [size] e [modified] non cambiano. Null: non ancora guardato. */
+data class Fact(val size: Long, val modified: Long, val place: String?, val look: String?, val quality: Float) {
     fun of(m: Media) = size == m.size && modified == m.modified
 }
 
 /** Le stesse cose che il server sa delle sue foto, per quelle che stanno solo sul telefono. */
 class Facts(context: Context, path: String? = File(context.noBackupFilesDir, "foto.db").path) : SQLiteOpenHelper(context, path, null, 1) {
     override fun onCreate(db: SQLiteDatabase) =
-        db.execSQL("CREATE TABLE fact(media TEXT PRIMARY KEY, size INTEGER NOT NULL, modified INTEGER NOT NULL, place TEXT)")
+        db.execSQL("CREATE TABLE fact(media TEXT PRIMARY KEY, size INTEGER NOT NULL, modified INTEGER NOT NULL, place TEXT, look TEXT, quality REAL NOT NULL DEFAULT 0)")
 
     override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) = Unit
 
-    fun all(): Map<String, Fact> = readableDatabase.rawQuery("SELECT media, size, modified, place FROM fact", null).use { c ->
-        buildMap { while (c.moveToNext()) put(c.getString(0), Fact(c.getLong(1), c.getLong(2), c.getString(3))) }
+    fun all(): Map<String, Fact> = readableDatabase.rawQuery("SELECT media, size, modified, place, look, quality FROM fact", null).use { c ->
+        buildMap { while (c.moveToNext()) put(c.getString(0), Fact(c.getLong(1), c.getLong(2), c.getString(3), c.getString(4), c.getFloat(5))) }
     }
 
-    fun put(key: String, fact: Fact) {
-        writableDatabase.insertWithOnConflict("fact", null, ContentValues().apply {
-            put("media", key); put("size", fact.size); put("modified", fact.modified); put("place", fact.place)
-        }, SQLiteDatabase.CONFLICT_REPLACE)
+    fun place(m: Media, place: String) = put(m, ContentValues().apply { put("place", place) })
+    fun look(m: Media, look: String, quality: Float) = put(m, ContentValues().apply { put("look", look); put("quality", quality) })
+
+    private fun put(m: Media, values: ContentValues) {
+        val db = writableDatabase
+        db.execSQL("DELETE FROM fact WHERE media = ? AND (size <> ? OR modified <> ?)", arrayOf<Any>(m.key, m.size, m.modified))
+        db.execSQL("INSERT OR IGNORE INTO fact(media, size, modified) VALUES(?, ?, ?)", arrayOf<Any>(m.key, m.size, m.modified))
+        db.update("fact", values, "media = ?", arrayOf(m.key))
     }
 }

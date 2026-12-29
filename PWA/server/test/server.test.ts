@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, test } from 'node:test'
 import sharp from 'sharp'
-import { bytes, dayLabel, daysLeft, duration, type Faces, type Item, type State } from '../../shared/media.ts'
+import { bytes, dayLabel, daysLeft, duration, similar, type Faces, type Item, type State } from '../../shared/media.ts'
 import { placeAt } from '../src/places.ts'
 
 const PORT = 18098
@@ -42,7 +42,11 @@ const post = async (c: Client, path: string, body: unknown) => {
   return { status: r.status, body: await r.json() as any }
 }
 const state = async (c: Client, since = '') => await (await get(c, `/api/state${since && `?since=${since}`}`)).json() as State
-const settle = async (c: Client) => { for (const i of (await state(c)).items) await get(c, `/api/media/${i.id}/thumb`) }
+/** Waits until the server has finished looking at the new files. */
+const settle = async (c: Client) => {
+  for (const i of (await state(c)).items) await get(c, `/api/media/${i.id}/thumb`)
+  for (let n = 0; n < 100 && (await state(c)).items.some((i) => !i.video && !i.look); n++) await new Promise((r) => setTimeout(r, 40))
+}
 /** On Windows a file that the server is still reading can't be moved or deleted. */
 async function free(work: () => void) {
   for (let i = 0; ; i++) {
@@ -289,6 +293,50 @@ test('luoghi: dalla posizione scritta nelle foto e nei video, senza internet', a
   assert.deepEqual(places, ['Roma', 'Sydney (Australia)'])
 })
 
+test('foto simili: stessa scena o copie, con la migliore per prima', async () => {
+  const minute = 60_000
+  const flip = (look: string, bits: number) => {
+    let n = BigInt(`0x${look.slice(0, 32)}`)
+    for (let i = 0; i < bits; i++) n ^= 1n << BigInt((i * 37) % 128)
+    return n.toString(16).padStart(32, '0') + look.slice(32)
+  }
+  const a = '0123456789abcdef0f1e2d3c4b5a6978808080', b = 'fedcba9876543210f0e1d2c3b4a59687808080'
+  const shot = (id: number, look: string, at: number, extra: Partial<Item> = {}): Item => ({
+    id, hash: `${id}`, name: `${id}`, video: false, date: at * minute, album: '', width: 4000, height: 3000, size: 5, duration: 0, mime: 'image/jpeg',
+    favorite: false, trashedAt: 0, screenshot: false, place: '', look, quality: 1, ...extra })
+  const ids = (...items: Item[]) => similar(items).map((g) => g.map((i) => i.id))
+  assert.deepEqual(ids(shot(1, a, 0), shot(2, flip(a, 20), 1, { quality: 3 }), shot(3, b, 2), shot(4, flip(a, 5), 3)), [[2, 1, 4]])
+  assert.deepEqual(ids(shot(1, a, 0, { favorite: true }), shot(2, a, 1, { quality: 3 })), [[1, 2]], 'una preferita resta')
+  assert.deepEqual(ids(shot(1, a, 0), shot(2, flip(a, 20), 60)), [], 'la stessa inquadratura un’ora dopo è un’altra foto')
+  assert.deepEqual(ids(shot(1, a, 0), shot(2, flip(a, 5), 9999, { width: 1600, height: 1200, quality: 0.4 })), [[1, 2]], 'una copia ha qualsiasi data')
+  assert.deepEqual(ids(shot(1, a, 0), shot(2, a, 9999, { width: 3000 })), [], 'un ritaglio non è una copia')
+  assert.deepEqual(ids(shot(1, a, 0), shot(2, `${a.slice(0, 32)}ff8080`, 9999)), [], 'colori diversi')
+  assert.deepEqual(ids(shot(1, a, 0), shot(2, '', 0), shot(3, '', 0), shot(4, a, 0, { video: true })), [])
+  // A slow turn: each shot looks like the one before, the last has nothing of the first.
+  assert.deepEqual(ids(...[0, 20, 40, 60].map((bits, i) => shot(i + 1, flip(a, bits), i))), [[3, 4], [1, 2]])
+  // A large library doesn't freeze the page.
+  let seed = 7
+  const random = () => { seed = Math.imul(seed ^ (seed >>> 15), 0x2c1b3c6d) + 0x9e3779b9 | 0; return (seed >>> 0).toString(16).padStart(8, '0') }
+  const many = Array.from({ length: 30_000 }, (_, i) => shot(i + 1, `${random()}${random()}${random()}${random()}808080`, i / 4))
+  const start = performance.now()
+  assert.equal(similar([...many, shot(99_999, flip(many[5].look, 6), 1e6)]).length, 1)
+  assert.ok(performance.now() - start < 3000, `${performance.now() - start} ms`)
+
+  const c = await join_('pulizia')
+  const noise = await sharp({ create: { width: 40, height: 30, channels: 3, background: '#000', noise: { type: 'gaussian', mean: 128, sigma: 60 } } }).png().toBuffer()
+  const sharpOne = await sharp(noise).resize(1200, 900, { kernel: 'nearest' }).jpeg().toBuffer()
+  const blurred = await sharp(sharpOne).blur(8).jpeg().toBuffer()
+  const small = await sharp(sharpOne).resize(400).jpeg().toBuffer()
+  for (const [n, body] of [blurred, sharpOne, small].entries()) await upload(c, body, { hash: sha(body), name: `${n}.jpg`, date: n * 86_400_000 })
+  await settle(c)
+  let groups: string[][] = []
+  for (let n = 0; n < 50 && groups[0]?.length !== 3; n++) {
+    groups = similar((await state(c)).items).map((g) => g.map((i) => i.name))
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  assert.deepEqual(groups, [['1.jpg', '0.jpg', '2.jpg']])
+})
+
 test('persone e animali: gruppi, nomi e ritratti uguali per tutti i dispositivi', async () => {
   const c = await join_('volti')
   const ids: number[] = []
@@ -347,9 +395,10 @@ test('una libreria di una versione precedente si aggiorna da sola', async () => 
   const id = readdirSync(users).sort((a, b) => Number(b) - Number(a))[0]
   await stop()
   const db = new DatabaseSync(join(users, id, 'dgallery.db'))
-  for (const column of ['read', 'screenshot', 'place']) db.exec(`ALTER TABLE media DROP COLUMN ${column}`)
+  for (const column of ['read', 'screenshot', 'place', 'look', 'quality']) db.exec(`ALTER TABLE media DROP COLUMN ${column}`)
   db.close()
   await start()
+  await settle(c)
   const now = await state(c, before.revision)
   assert.equal(now.reset, true) // the phones and the browsers download the new fields
   assert.deepEqual(now.items, before.items)
