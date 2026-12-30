@@ -330,6 +330,17 @@ route('POST', '/api/faces/:id/name', async (req, res, [id]) => {
   json(res, 200, { id: stays })
 })
 
+route('GET', '/api/media/:id/faces', (_req, res, [id]) => json(res, 200, faces.inPhoto(rowOf(id).id)))
+
+/** A face given to the wrong one: { from, to } moves it to someone known, { from, name } to whoever has that name or to someone new. */
+route('POST', '/api/media/:id/faces', async (req, res, [id]) => {
+  const { from, to, name } = await readJson<{ from?: unknown; to?: unknown; name?: unknown }>(req)
+  if (!Number.isInteger(from) || (to != null && !Number.isInteger(to))) throw new HttpError(400, 'Richiesta non valida')
+  const now = faces.move(rowOf(id).id, from as number, (to as number | undefined) ?? null, faces.nameOf(name))
+  if (now == null) throw new HttpError(404, 'Non c’è più: aggiorna la pagina')
+  json(res, 200, { id: now })
+})
+
 const portraits = new Map<string, Buffer>()
 
 /** Never kept by the browser: the photo it comes from may be deleted, or hidden, at any time. */

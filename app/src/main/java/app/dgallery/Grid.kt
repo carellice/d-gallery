@@ -35,6 +35,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import kotlinx.coroutines.Dispatchers
@@ -119,9 +120,16 @@ fun Folders(h: Hub) {
         listOf("Persone" to false, "Animali" to true).forEach { (title, animal) ->
             val shown = subjects.filter { it.subject.animal == animal }
             if (shown.isNotEmpty()) item(key = title, span = { GridItemSpan(maxLineSpan) }) {
-                Column(Modifier.padding(top = 14.dp)) {
-                    Text(title, color = DF.Text, style = type.headlineSmall)
-                    LazyRow(Modifier.padding(top = 14.dp).bleed(), contentPadding = PaddingValues(horizontal = 20.dp),
+                Column(Modifier.padding(top = 4.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(title, Modifier.weight(1f), DF.Text, style = type.headlineSmall)
+                        Row(Modifier.press { h.navigate(Route(1, PEOPLE)); h.filter = if (animal) 2 else 1 }.heightIn(min = 48.dp).semantics { contentDescription = "Vedi tutti: $title" },
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Text("Vedi tutti", color = DF.Primary, style = type.labelLarge)
+                            Icon(Icons.Rounded.ChevronRight, null, Modifier.size(20.dp), DF.Primary)
+                        }
+                    }
+                    LazyRow(Modifier.padding(top = 4.dp).bleed(), contentPadding = PaddingValues(horizontal = 20.dp),
                         horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         items(shown, key = { it.album.id }) { group -> Face(group) { h.navigate(Route(1, group.album.id)) } }
                     }
@@ -156,6 +164,30 @@ fun PlacesPage(h: Hub) {
     }
 }
 
+/** Tutte le persone e gli animali insieme. */
+@Composable
+fun PeoplePage(h: Hub) {
+    val both = h.groups.any { it.subject.animal } && h.groups.any { !it.subject.animal }
+    val shown = remember(h.groups, h.query, h.filter) {
+        h.groups.filter { (!both || h.filter == 0 || it.subject.animal == (h.filter == 2)) && it.subject.name.matchesText(h.query) }
+    }
+    LazyVerticalGrid(GridCells.Adaptive(92.dp), contentPadding = PaddingValues(20.dp, 4.dp, 20.dp, gridBottom()),
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        if (both) item(key = "Filtro", span = { GridItemSpan(maxLineSpan) }) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Tutti", "Persone", "Animali").forEachIndexed { i, label -> Chip(label, h.filter == i) { h.filter = i } }
+            }
+        }
+        items(shown, key = { it.album.id }) { group ->
+            Box(Modifier.animateItem(), contentAlignment = Alignment.TopCenter) { Face(group) { h.navigate(Route(1, group.album.id, PEOPLE)) } }
+        }
+        if (shown.isEmpty()) item(key = "Nessuno", span = { GridItemSpan(maxLineSpan) }) {
+            Text(if (h.query.isNotBlank()) "Nessuno con questo nome" else "Chi compare in almeno due foto apparirà qui.", Modifier.padding(40.dp), DF.Muted,
+                style = type.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        }
+    }
+}
+
 private fun LazyGridScope.cards(h: Hub, albums: List<Album>) = items(albums, key = { it.id }) { album ->
     Column(Modifier.animateItem().press { h.navigate(Route(1, album.id)) }.card().padding(8.dp)) {
         Picture(album.items.first(), Modifier.fillMaxWidth().aspectRatio(1.12f).clip(RoundedCornerShape(19.dp)).background(DF.SurfaceHigher))
@@ -178,17 +210,18 @@ private fun Group.portrait(context: Context) = subject.portrait?.takeIf { subjec
     ImageRequest.Builder(context).data(it).diskCachePolicy(CachePolicy.DISABLED).build()
 }
 
+/** [unnamed] sta al posto del nome che manca, [detail] al posto del numero di foto. */
 @Composable
-private fun Face(group: Group, open: () -> Unit) {
+internal fun Face(group: Group, unnamed: String = "Dai un nome", detail: String = count(group.album.items.size, "elemento", "elementi"), open: () -> Unit) {
     Column(Modifier.press(onClick = open).width(92.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         val shape = Modifier.size(88.dp).clip(CircleShape).background(DF.SurfaceHigher).border(1.dp, DF.LineStrong, CircleShape)
         val crop = androidx.compose.ui.layout.ContentScale.Crop
         val portrait = group.portrait(LocalContext.current)
         group.subject.cover?.let { Image(it, null, shape, contentScale = crop) }
             ?: if (portrait != null) AsyncImage(portrait, null, shape, contentScale = crop) else Box(shape)
-        Text(group.subject.name.ifEmpty { "Dai un nome" }, Modifier.padding(top = 8.dp),
+        Text(group.subject.name.ifEmpty { unnamed }, Modifier.padding(top = 8.dp),
             if (group.subject.name.isEmpty()) DF.Primary else DF.Text, style = type.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(count(group.album.items.size, "elemento", "elementi"), color = DF.Muted, style = type.bodySmall, maxLines = 1)
+        Text(detail, color = DF.Muted, style = type.bodySmall, maxLines = 1)
     }
 }
 

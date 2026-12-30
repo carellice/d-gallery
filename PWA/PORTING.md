@@ -32,7 +32,7 @@ Native sources: `app/src/main/java/app/dgallery/`. Web files: `PWA/web/src/`.
 | Options | Ui.kt `Options` | `screens/Options.tsx` + account, upload, rescan | verified |
 | Toast, dialogs, sheets, aurora background | Ui.kt | `components/` | verified |
 | Photo and video editor | Editor.kt, Export.kt | | omitted |
-| People and animals: rows in Album, page, names | Grid.kt `Face`, Screens.kt `NameDialog` | `screens/Folders.tsx`, `App.tsx` `NameForm` | verified; the phones look for the faces, `server/src/faces.ts` keeps the groups |
+| People and animals: rows in Album, page with everyone, names, whose face it is in a photo | Grid.kt `Face`, `PeoplePage`, Screens.kt `NameDialog`, Viewer.kt `Frames`, `Assign` | `screens/Folders.tsx`, `App.tsx` `NameForm`, `screens/Faces.tsx` | verified; the phones look for the faces, `server/src/faces.ts` keeps the groups |
 | Places | Grid.kt `PlacesPage`, Places.kt | `screens/Folders.tsx` `Places`, `server/src/places.ts` | verified |
 | Cleanup: similar photos, the best one | Cleanup.kt | `screens/Cleanup.tsx`, `server/src/look.ts`, `similar()` in `shared/media.ts` | verified; the same rules are written twice, with the same test in both |
 | Protected section | Protected.kt, Vault.kt | `screens/Protected.tsx`, `lib/vault.ts`, `server/src/vault.ts` | verified; Android blocks screenshots there and can also keep a section on the phone alone |

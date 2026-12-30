@@ -56,6 +56,40 @@ class FacesTest {
         }
     }
 
+    /** Un volto dato a chi non è: va a quello giusto, che se è già nella foto prende il suo posto. */
+    @Test fun wrongFacesMove() {
+        val a = floatArrayOf(1f, 0f); val b = floatArrayOf(0f, 1f)
+        val left = android.graphics.RectF(10f, 10f, 30f, 30f); val right = android.graphics.RectF(50f, 10f, 70f, 30f)
+        val photo = Bitmap.createBitmap(80, 80, Bitmap.Config.ARGB_8888)
+        FaceStore(tools.targetContext, null).use { store ->
+            val people = store.groups(false); val animals = store.groups(true)
+            store.save("i1", photo, listOf(Found(false, right, b), Found(false, left, a)), people, animals)
+            store.save("i2", photo, listOf(Found(false, left, a), Found(true, right, a)), people, animals)
+            fun names(media: String) = store.spotted(media).map { it.name }
+            val (anna, bice) = store.spotted("i1").map { it.id }
+            store.rename(anna, "Anna"); store.rename(bice, "Bice")
+            assertEquals("Da sinistra a destra", listOf("Anna", "Bice"), names("i1"))
+            assertArrayEquals(floatArrayOf(.125f, .125f, .25f, .25f), store.spotted("i1")[0].box, 1e-6f)
+
+            // Tutte e due nella foto: si scambiano, e a tutte e due serve un altro ritratto.
+            assertEquals(bice to setOf(anna, bice), store.move(store.spotted("i1")[0].row, bice, ""))
+            assertEquals(listOf("Bice", "Anna"), names("i1"))
+            // Per nome: chi ce l'ha già. Bice ha il suo ritratto, Anna ne perde uno.
+            assertEquals(bice to setOf(anna), store.move(store.spotted("i2")[0].row, null, "bice"))
+            assertEquals(listOf("Bice", ""), names("i2"))
+            assertEquals("È già suo", bice to emptySet<Long>(), store.move(store.spotted("i2")[0].row, null, "Bice"))
+            // Nessuno con quel nome: qualcuno di nuovo. Chi resta senza foto sparisce. Un animale resta un animale.
+            val (carla, redo) = store.move(store.spotted("i1")[1].row, null, "Carla")!!
+            assertEquals(setOf(carla), redo)
+            assertEquals(setOf("Bice", "Carla", ""), store.subjects(all = true).mapTo(HashSet()) { it.name })
+            val pet = store.spotted("i2")[1]
+            store.move(pet.row, null, "Carla")
+            assertEquals(2, store.subjects().count { it.name == "Carla" })
+            assertTrue(store.spotted("i2")[1].animal)
+            assertNull(store.move(999, bice, ""))
+        }
+    }
+
     /** Dalla versione 1 i volti non hanno il riquadro: rivedendo la foto lo prendono, e restano di chi erano. */
     @Test fun oldFacesKeepTheirOwner() {
         val file = java.io.File(tools.targetContext.cacheDir, "volti-prova.db").apply { delete() }

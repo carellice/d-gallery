@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, test } from 'node:test'
 import sharp from 'sharp'
-import { bytes, dayLabel, daysLeft, duration, similar, type Faces, type Item, type State } from '../../shared/media.ts'
+import { bytes, dayLabel, daysLeft, duration, similar, type Faces, type Item, type PhotoFace, type State } from '../../shared/media.ts'
 import { placeAt } from '../src/places.ts'
 
 const PORT = 18098
@@ -383,6 +383,69 @@ test('persone e animali: gruppi, nomi e ritratti uguali per tutti i dispositivi'
   assert.deepEqual((await list()).subjects.length, 2)
   await post(c, '/api/faces/clear', {})
   assert.deepEqual((await list('?phone')).looked, [])
+})
+
+test('volti di una foto: si vede chi è stato trovato e si corregge chi è', async () => {
+  const c = await join_('correggi')
+  const ids: number[] = []
+  for (const color of ['#b00', '#0b0', '#00b']) {
+    const body = await photo(color)
+    ids.push((await upload(c, body, { hash: sha(body), name: `${color}.jpg` })).body.id)
+  }
+  const [a, b, d] = ids
+  const face = (n: number, x: number, name = '', animal = false) => ({ animal, name, box: [x, 0.4, 0.1, 0.2],
+    vector: Buffer.from(Float32Array.from({ length: animal ? 384 : 128 }, (_, i) => Number(i === n)).buffer).toString('base64') })
+  await post(c, '/api/faces', { photos: [
+    { id: a, faces: [face(1, 0.6, 'Bice'), face(0, 0.1, 'Anna'), face(2, 0.3, 'Fido', true)] },
+    { id: b, faces: [face(0, 0.1, 'Anna')] },
+    { id: d, faces: [face(5, 0.2)] },
+  ] })
+  const inPhoto = async (id: number) => await (await get(c, `/api/media/${id}/faces`)).json() as PhotoFace[]
+  const names = async (id: number) => (await inPhoto(id)).map((f) => f.name)
+  const move = (id: number, body: unknown) => post(c, `/api/media/${id}/faces`, body)
+  const list = async () => await (await get(c, '/api/faces?phone')).json() as Faces
+  const looks = async (name: string) => { const s = Buffer.from((await list()).subjects.find((p) => p.name === name)!.sum!, 'base64'); return [0, 1, 5].map((i) => s.readFloatLE(i * 4)) }
+  // Left to right, a passer-by too: GET /api/faces doesn't show them.
+  assert.deepEqual(await names(a), ['Anna', 'Fido', 'Bice'])
+  assert.deepEqual((await inPhoto(a))[0].box, [0.1, 0.4, 0.1, 0.2])
+  assert.deepEqual(await names(d), [''])
+  const [anna, fido, bice] = (await inPhoto(a)).map((f) => f.subject)
+  const passer = (await inPhoto(d))[0].subject
+
+  // The stranger was Anna: her group learns how she looks there, theirs is gone.
+  const { revision } = await list()
+  assert.deepEqual(await move(d, { from: passer, to: anna }), { status: 200, body: { id: anna } })
+  assert.deepEqual(await names(d), ['Anna'])
+  assert.deepEqual(await looks('Anna'), [2, 0, 1])
+  assert.notEqual((await list()).revision, revision)
+  assert.equal((await move(d, { from: passer, to: anna })).status, 404)
+  // Both are in the photo: they change places.
+  assert.equal((await move(a, { from: anna, to: bice })).body.id, bice)
+  assert.deepEqual(await names(a), ['Bice', 'Fido', 'Anna'])
+  assert.deepEqual([await looks('Anna'), await looks('Bice')], [[1, 1, 1], [1, 0, 0]])
+  // By name: whoever has it already, or someone new. An animal never becomes a person.
+  assert.equal((await move(b, { from: anna, name: ' bice ' })).body.id, bice)
+  const carla = (await move(b, { from: bice, name: 'Carla' })).body.id
+  assert.deepEqual((await list()).subjects.map((s) => [s.name, s.items.length]).toSorted(), [['Anna', 2], ['Bice', 1], ['Carla', 1], ['Fido', 1]])
+  assert.deepEqual(await looks('Carla'), [1, 0, 0])
+  assert.equal((await move(a, { from: fido, to: carla })).status, 404)
+  assert.notEqual((await move(a, { from: fido, name: 'Anna' })).body.id, anna)
+  for (const wrong of [{}, { from: 'x', to: 1 }, { from: carla, to: 'x' }]) assert.equal((await move(b, wrong)).status, 400)
+  assert.equal((await get({ ...await join_('estraneo') }, `/api/media/${a}/faces`)).status, 404)
+
+  // A library of 1.2.1 has no vectors: the faces move all the same, and what the groups know stays as it was.
+  await stop()
+  const accounts = new DatabaseSync(join(work, 'data', 'accounts.db'))
+  const { id } = accounts.prepare("SELECT id FROM users WHERE username = 'correggi'").get() as { id: number }
+  accounts.close()
+  const db = new DatabaseSync(join(work, 'data', 'users', String(id), 'dgallery.db'))
+  db.exec('ALTER TABLE face DROP COLUMN vector')
+  db.close()
+  await start()
+  const before = await looks('Anna')
+  assert.equal((await move(d, { from: anna, name: '' })).status, 200)
+  assert.deepEqual(await names(d), [''])
+  assert.deepEqual(await looks('Anna'), before)
 })
 
 test('sezione protetta: senza PIN non si legge niente, né dal server né dal disco', async () => {

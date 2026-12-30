@@ -1,4 +1,4 @@
-import type { Box, Faces } from '../../shared/media.ts'
+import type { Box, Faces, PhotoFace } from '../../shared/media.ts'
 import * as data from './db.ts'
 
 // People and animals. The phones find the faces and send how each one looks, as a vector of numbers; here they
@@ -76,7 +76,7 @@ export function add(photos: SentPhoto[]) {
           db.prepare('UPDATE subject SET sum = ?, name = ? WHERE id = ?').run(bytes(group.sum), group.name, group.id)
         }
         taken.add(group.id)
-        db.prepare('INSERT INTO face (media, subject, x, y, w, h) VALUES (?, ?, ?, ?, ?, ?)').run(photo.id, group.id, ...f.box)
+        db.prepare('INSERT INTO face (media, subject, x, y, w, h, vector) VALUES (?, ?, ?, ?, ?, ?, ?)').run(photo.id, group.id, ...f.box, bytes(f.vector))
       }
     }
     touch()
@@ -107,6 +107,50 @@ export function list(forPhone: boolean): Faces {
 export const boxOf = (subject: number, media: number) => {
   const f = data.database().prepare('SELECT * FROM face WHERE subject = ? AND media = ?').get(subject, media) as unknown as Face | undefined
   return f ? [f.x, f.y, f.w, f.h] as Box : null
+}
+
+/** Who is in this photo and where, left to right: passers-by too. */
+export const inPhoto = (media: number) => (data.database().prepare(`SELECT f.subject, f.x, f.y, f.w, f.h, s.animal, s.name FROM face f JOIN subject s ON s.id = f.subject
+  WHERE f.media = ? ORDER BY f.x`).all(media) as unknown as (Face & Subject)[]).map((f): PhotoFace => ({ subject: f.subject, animal: f.animal === 1, name: f.name, box: [f.x, f.y, f.w, f.h] }))
+
+/**
+ * In this photo it was not [from]: it is [to], or whoever has this [name], or someone new. When the right one is already
+ * in the photo the two change places, because nobody is twice in the same photo. Answers with who it is now.
+ */
+export function move(media: number, from: number, to: number | null, name: string): number | null {
+  const db = data.database()
+  const at = (subject: number) => db.prepare('SELECT f.vector, s.animal FROM face f JOIN subject s ON s.id = f.subject WHERE f.media = ? AND f.subject = ?').get(media, subject) as { vector: Uint8Array | null; animal: number } | undefined
+  const face = at(from)
+  if (!face) return null
+  const all = db.prepare('SELECT * FROM subject WHERE animal = ?').all(face.animal) as unknown as Subject[]
+  const known = to != null ? all.find((s) => s.id === to) : name ? all.find((s) => same(s.name, name)) : undefined
+  if (to != null && !known) return null
+  if (known?.id === from) return from
+  let id = known?.id ?? 0
+  // shortcut: a face saved before 1.3.0 has no vector, and moving it doesn't teach how the two people look; it would take the phones sending it again.
+  const learn = (subject: number, vector: Uint8Array | null, sign: 1 | -1) => {
+    if (!vector) return
+    const v = floats(vector)
+    const { sum } = db.prepare('SELECT sum FROM subject WHERE id = ?').get(subject) as { sum: Uint8Array }
+    db.prepare('UPDATE subject SET sum = ? WHERE id = ?').run(bytes(floats(sum).map((n, i) => n + sign * v[i])), subject)
+  }
+  data.transaction(() => {
+    const other = known && at(id)
+    if (!known) id = Number(db.prepare('INSERT INTO subject (animal, name, sum) VALUES (?, ?, ?)').run(face.animal, name, bytes(new Float32Array(SIZE[kind(face.animal === 1)]))).lastInsertRowid)
+    const give = (a: number, b: number) => db.prepare('UPDATE face SET subject = ? WHERE media = ? AND subject = ?').run(b, media, a)
+    if (other) {
+      give(id, 0)
+      learn(id, other.vector, -1)
+      learn(from, other.vector, 1)
+    }
+    give(from, id)
+    learn(from, face.vector, -1)
+    learn(id, face.vector, 1)
+    if (other) give(0, from)
+    db.exec('DELETE FROM subject WHERE id NOT IN (SELECT subject FROM face)')
+    touch()
+  })
+  return id
 }
 
 /** Gives a name. When someone of the same kind already has it the two become one: answers with the one that stays. */

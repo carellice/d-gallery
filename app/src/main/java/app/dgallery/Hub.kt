@@ -34,13 +34,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.YearMonth
 
-data class Route(val tab: Int = 0, val folder: String? = null)
+/** [from]: la pagina a cui si torna, se non è Album. */
+data class Route(val tab: Int = 0, val folder: String? = null, val from: String? = null)
 const val TRASH = "cestino"
 const val SCREENSHOTS = "screenshot"
 const val PLACES = "luoghi"
 /** Un luogo solo: segue il nome. */
 const val PLACE = "luogo:"
 const val CLEANUP = "pulizia"
+const val PEOPLE = "persone"
 /** Una persona o un animale con le sue foto ancora in galleria. */
 data class Group(val subject: Subject, val album: Album)
 data class ViewerState(val items: List<Media>, val start: Int)
@@ -134,6 +136,7 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         id == SCREENSHOTS -> Album(SCREENSHOTS, "Screenshot", screenshots)
         id == PLACES -> Album(PLACES, "Luoghi", emptyList())
         id == CLEANUP -> Album(CLEANUP, "Pulizia", emptyList())
+        id == PEOPLE -> Album(PEOPLE, "Persone e animali", emptyList())
         id == VAULT -> Album(VAULT, "Protetta", protection.items.orEmpty())
         id.startsWith(PLACE) -> places.find { it.id == id }
         id.startsWith(Subject.PREFIX) -> groups.find { it.album.id == id }?.album
@@ -156,7 +159,7 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         prefs.edit().putBoolean("recognize", recognize).apply()
         if (recognize) scan() else {
             scanJob?.cancel()
-            if (route.folder?.startsWith(Subject.PREFIX) == true) navigate(Route(1))
+            if (route.folder == PEOPLE || route.folder?.startsWith(Subject.PREFIX) == true) navigate(Route(1))
             scope.launch { arrange() }
         }
     }
@@ -196,10 +199,67 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
             if (known != null) withContext(Dispatchers.IO) { faces.groups(known.animal).nearest(unit(known.sum), emptySet())?.let { faces.rename(it, name.trim()) } }
             arrange()
             if (id != subject.id) {
-                if (route.folder == subject.folder) navigate(Route(1, "${Subject.PREFIX}$id"))
+                if (route.folder == subject.folder) navigate(route.copy(folder = "${Subject.PREFIX}$id"))
                 toast = "Unito a ${name.trim()}"
             }
             scan()
+        }
+    }
+
+    /** I volti trovati in questa foto, da chi tiene i gruppi: il server se la conosce, altrimenti il telefono. */
+    suspend fun spotted(m: Media): List<Spotted> = withContext(Dispatchers.IO) {
+        if (m.video || m.protected || m.expires > 0) emptyList()
+        else if (server.people()?.looked?.contains(m.server) == true) try { server.spotted(m.server) } catch (_: ServerException) { emptyList() }
+        else if (recognize) faces.spotted(m.key) else emptyList()
+    }
+
+    /** Chi può essere: dove i gruppi li tiene l'altro, telefono o server, ci si capisce solo per nome. */
+    fun candidates(face: Spotted): List<Group> = groups.filter { it.subject.animal == face.animal && it.subject.id != face.id && (it.subject.name.isNotEmpty() || beside(face, it.subject)) }
+    private fun beside(face: Spotted, subject: Subject) = (subject.id < 0) == (face.id < 0)
+
+    /** Quante correzioni: uno scambio nella stessa foto lascia i gruppi come sono, ma i volti da rileggere. */
+    var assigned by mutableIntStateOf(0)
+        private set
+
+    /** Quel volto è di [to], o di chi ha o avrà questo nome, o, senza, di qualcuno che per ora resta sconosciuto. */
+    fun assign(m: Media, face: Spotted, to: Subject?, name: String = "") {
+        scope.launch {
+            // Come per i nomi: la ricerca riparte dai gruppi nuovi.
+            scanJob?.cancelAndJoin()
+            val id = to?.takeIf { beside(face, it) }?.id
+            val label = if (id != null) "" else to?.name ?: name.trim()
+            try {
+                if (face.id > 0) withContext(Dispatchers.IO) { faces.move(face.row, id, label) }?.let { redraw(it.second) }
+                else learn(m, face, server.move(m.server, -face.id, id?.let { -it }, label))
+            } catch (e: ServerException) {
+                toast = e.message
+                scan()
+                return@launch
+            }
+            arrange()
+            assigned++
+            toast = (to?.name ?: name.trim()).let { if (it.isEmpty()) "Volto spostato" else "Ora è $it" }
+            // Era l'ultima foto della pagina aperta sotto.
+            if (route.folder?.startsWith(Subject.PREFIX) == true && groups.none { it.album.id == route.folder }) navigate(Route(1, route.from))
+            scan()
+        }
+    }
+
+    /** Il telefono cerca con i suoi gruppi: impara anche lui che in questa foto quel volto è di [now], del server. */
+    private suspend fun learn(m: Media, face: Spotted, now: Long) = redraw(withContext(Dispatchers.IO) {
+        fun apart(o: Spotted) = kotlin.math.hypot(o.box[0] + o.box[2] / 2 - face.box[0] - face.box[2] / 2, o.box[1] + o.box[3] / 2 - face.box[1] - face.box[3] / 2)
+        val mine = faces.spotted(m.key).filter { it.animal == face.animal }.minByOrNull(::apart)?.takeIf { apart(it) < face.box[2] / 2 } ?: return@withContext emptySet()
+        val known = server.people()?.subjects?.find { it.id == now }
+        val twin = known?.takeIf { it.name.isEmpty() }?.let { faces.groups(it.animal).nearest(unit(it.sum), setOf(mine.id)) }
+        faces.move(mine.row, twin, known?.name.orEmpty())?.second.orEmpty()
+    })
+
+    /** Il ritratto di questi può venire da un volto che non è più loro, o da una foto che non c'è più: se ne fa un altro. */
+    private suspend fun redraw(subjects: Set<Long>) = withContext(Dispatchers.IO) {
+        val known = all.associateBy { it.key }
+        subjects.forEach { id ->
+            val (photo, box) = faces.where(id).take(8).firstNotNullOfOrNull { (key, box) -> known[key]?.let { m -> picture(context, m)?.let { it to box } } } ?: (null to null)
+            faces.portrait(id, photo, box)
         }
     }
 
@@ -311,7 +371,7 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
             viewer != null -> viewer = null
             selection.isNotEmpty() -> selection = emptySet()
             searching -> { searching = false; query = "" }
-            route.folder != null -> navigate(Route(1, PLACES.takeIf { route.folder!!.startsWith(PLACE) }))
+            route.folder != null -> navigate(Route(1, if (route.folder!!.startsWith(PLACE)) PLACES else route.from))
             else -> navigate(Route())
         }
     }
@@ -467,12 +527,7 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         if (gone.isEmpty()) return@withContext
         val running = scanJob
         running?.cancelAndJoin()
-        // Il ritratto di chi si vede anche altrove può venire da una di queste foto: se ne fa un altro.
-        val known = all.associateBy { it.key }
-        faces.forget(gone).forEach { id ->
-            val (photo, box) = faces.where(id).take(8).firstNotNullOfOrNull { (key, box) -> known[key]?.let { m -> picture(context, m)?.let { it to box } } } ?: (null to null)
-            faces.portrait(id, photo, box)
-        }
+        redraw(faces.forget(gone))
     }
 
     private var tidyJob: Job? = null

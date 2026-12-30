@@ -1,14 +1,15 @@
 import { useSyncExternalStore } from 'react'
 import { api, ApiError } from './api.ts'
-import { monthLabel, dayKey, dayLabel, similar, type Faces, type Item, type State } from '../../../shared/media.ts'
+import { monthLabel, dayKey, dayLabel, similar, type Faces, type Item, type PhotoFace, type State } from '../../../shared/media.ts'
 
 // The Hub of the Android app (Hub.kt): the library, what is open on screen, the actions.
 // The library comes from the server (GET /api/state, then only the changes) and a copy stays in the
 // browser, so the app opens at once.
 
-export type Route = { tab: number; folder: string | null }
+/** [from] is the page to go back to, when it is not the Album page. */
+export type Route = { tab: number; folder: string | null; from?: string | null }
 /** Pages of the Album tab that are not a folder: the slash keeps them apart from a folder with the same name. */
-export const TRASH = '/cestino', SCREENSHOTS = '/screenshot', PLACES = '/luoghi', CLEANUP = '/pulizia', VAULT = '/protetta'
+export const TRASH = '/cestino', SCREENSHOTS = '/screenshot', PLACES = '/luoghi', PEOPLE = '/persone', CLEANUP = '/pulizia', VAULT = '/protetta'
 /** One place, one person: the name or the id follows. */
 const PLACE = `${PLACES}/`, PERSON = '/persona/'
 export const NO_ALBUM = 'Senza album'
@@ -55,6 +56,8 @@ type Store = {
   confirm: { title: string; text: string; button: string; run: () => void } | null
   /** Who is being given a name. */
   naming: Person | null
+  /** The face of a photo that may be somebody else's, and all the ones found there. */
+  assigning: { item: Item; face: PhotoFace; faces: PhotoFace[] } | null
   intro: boolean
   /** Files being sent: how many are done, how many in all, and the part of the bytes sent. */
   uploading: { done: number; total: number; part: number } | null
@@ -75,7 +78,7 @@ let store: Store = {
   session: undefined, invite: false, version: '', library: [], all: [], screenshots: [], trash: [], albums: [], places: [], people: [], protection: false, vault: null, vaultOptions: false, protecting: null, loaded: false, offline: false, scanning: false,
   folder: '', free: 0, route: { tab: 0, folder: null }, filter: 0, query: '', searching: false,
   columns: Math.min(6, Math.max(2, Number(read('columns') ?? 3) || 3)), selection: new Set(), viewer: null, closing: false, slides: null,
-  options: false, confirm: null, naming: null, intro: read('introSeen') == null, uploading: null, toast: null, update: null,
+  options: false, confirm: null, naming: null, assigning: null, intro: read('introSeen') == null, uploading: null, toast: null, update: null,
 }
 const listeners = new Set<() => void>()
 
@@ -129,7 +132,7 @@ export const personFolder = (id: number) => PERSON + id
 export function titleOf(s: Store, folder: string): string {
   if (folder.startsWith(PLACE)) return folder.slice(PLACE.length)
   if (folder.startsWith(PERSON)) return personOf(s, folder)?.name || 'Senza nome'
-  return { [TRASH]: 'Cestino', [SCREENSHOTS]: 'Screenshot', [PLACES]: 'Luoghi', [CLEANUP]: 'Pulizia', [VAULT]: 'Protetta' }[folder] ?? folder
+  return { [TRASH]: 'Cestino', [SCREENSHOTS]: 'Screenshot', [PLACES]: 'Luoghi', [PEOPLE]: 'Persone e animali', [CLEANUP]: 'Pulizia', [VAULT]: 'Protetta' }[folder] ?? folder
 }
 
 /** The places, the fullest first. */
@@ -271,7 +274,7 @@ export function setSession(username: string | null) {
   subjects = []
   revision = facesRevision = ''
   if (username) write('user', username)
-  set({ session: username ? { username } : null, library: [], all: [], screenshots: [], trash: [], albums: [], places: [], people: [], protection: false, vault: null, vaultOptions: false, protecting: null, naming: null, loaded: false, viewer: null, closing: false, slides: null, options: false, selection: new Set(), route: { tab: 0, folder: null }, searching: false, query: '', filter: 0 })
+  set({ session: username ? { username } : null, library: [], all: [], screenshots: [], trash: [], albums: [], places: [], people: [], protection: false, vault: null, vaultOptions: false, protecting: null, naming: null, assigning: null, loaded: false, viewer: null, closing: false, slides: null, options: false, selection: new Set(), route: { tab: 0, folder: null }, searching: false, query: '', filter: 0 })
 }
 
 /** The browser keeps no copy of the library after the user logs out. */
@@ -286,12 +289,13 @@ export function navigate(route: Route) {
 }
 
 export const canGoBack = (s: Store) =>
-  s.confirm != null || s.naming != null || s.protecting != null || s.vaultOptions || s.options || s.slides != null || (s.viewer != null && !s.closing) || s.selection.size > 0 || s.searching || s.route.folder != null || s.route.tab !== 0
+  s.confirm != null || s.naming != null || s.assigning != null || s.protecting != null || s.vaultOptions || s.options || s.slides != null || (s.viewer != null && !s.closing) || s.selection.size > 0 || s.searching || s.route.folder != null || s.route.tab !== 0
 
 export function back() {
   const s = store
   if (s.confirm) set({ confirm: null })
   else if (s.naming) set({ naming: null })
+  else if (s.assigning) set({ assigning: null })
   else if (s.protecting) set({ protecting: null })
   else if (s.vaultOptions) set({ vaultOptions: false })
   else if (s.options) set({ options: false })
@@ -304,7 +308,7 @@ export function back() {
   else if (s.viewer) set({ closing: true })
   else if (s.selection.size) set({ selection: new Set() })
   else if (s.searching) set({ searching: false, query: '' })
-  else if (s.route.folder != null) navigate({ tab: 1, folder: s.route.folder.startsWith(PLACE) ? PLACES : null })
+  else if (s.route.folder != null) navigate({ tab: 1, folder: s.route.folder.startsWith(PLACE) ? PLACES : s.route.from ?? null })
   else navigate({ tab: 0, folder: null })
 }
 
@@ -412,7 +416,21 @@ export async function rename(person: Person, name: string) {
     await refresh()
     if (id === person.id) return
     toast(`Unito a ${name.trim()}`)
-    if (store.route.folder === personFolder(person.id)) navigate({ tab: 1, folder: personFolder(id) })
+    if (store.route.folder === personFolder(person.id)) navigate({ ...store.route, folder: personFolder(id) })
+  } catch (e) { toast((e as Error).message) }
+}
+
+/** The open face is [to], or whoever has this [name], or, without either, someone still unknown. */
+export async function assign(to: number | null, name = '') {
+  const { item, face } = store.assigning!
+  set({ assigning: null })
+  try {
+    const { id } = await api<{ id: number }>(`/api/media/${item.id}/faces`, { method: 'POST', json: { from: face.subject, ...(to == null ? { name } : { to }) } })
+    await refresh()
+    const now = store.people.find((p) => p.id === id)?.name
+    toast(now ? `Ora è ${now}` : 'Volto spostato')
+    // It was the last photo of the page open behind the viewer.
+    if (store.route.folder?.startsWith(PERSON) && !personOf(store, store.route.folder)) navigate({ tab: 1, folder: store.route.from ?? null })
   } catch (e) { toast((e as Error).message) }
 }
 

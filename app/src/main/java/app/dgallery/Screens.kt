@@ -67,6 +67,7 @@ fun Library(h: Hub, request: () -> Unit) {
                                 route.folder == PLACES -> PlacesPage(h)
                                 route.folder == VAULT -> ProtectedPage(h, route)
                                 route.folder == CLEANUP -> CleanupPage(h)
+                                route.folder == PEOPLE -> PeoplePage(h)
                                 else -> Timeline(h, route)
                             }
                         }
@@ -121,6 +122,9 @@ private fun Header(h: Hub) {
         vault && h.protection.items == null -> "Chiusa"
         h.route.folder == CLEANUP -> count(h.similar.size, "gruppo di foto simili", "gruppi di foto simili")
         h.route.folder == PLACES -> count(h.places.size, "posto", "posti")
+        h.route.folder == PEOPLE -> h.groups.partition { it.subject.animal }.let { (animals, people) ->
+            listOfNotNull(count(people.size, "persona", "persone").takeIf { people.isNotEmpty() }, count(animals.size, "animale", "animali").takeIf { animals.isNotEmpty() })
+        }.joinToString(" · ").ifEmpty { "Nessuno, per ora" }
         folder != null -> count(folder.items.size, "elemento", "elementi")
         h.route.tab == 1 -> count(h.albums.size, "cartella", "cartelle")
         h.route.tab == 2 -> remember(h.all, h.favorites) { count(h.all.count(h::isFavorite), "elemento", "elementi") }
@@ -144,7 +148,7 @@ private fun Header(h: Hub) {
                         singleLine = true, textStyle = type.bodyLarge.copy(color = DF.Text),
                         cursorBrush = SolidColor(DF.Primary), decorationBox = { field ->
                             Box(contentAlignment = Alignment.CenterStart) {
-                                if (h.query.isBlank()) Text(if (h.route == Route(1)) "Cerca album" else if (h.route.folder == PLACES) "Cerca luogo" else "Nome, album, luogo o mese",
+                                if (h.query.isBlank()) Text(if (h.route == Route(1)) "Cerca album" else if (h.route.folder == PLACES) "Cerca luogo" else if (h.route.folder == PEOPLE) "Cerca per nome" else "Nome, album, luogo o mese",
                                     color = DF.Muted, style = type.bodyLarge)
                                 field()
                             }
@@ -158,7 +162,8 @@ private fun Header(h: Hub) {
             else -> {
                 if (h.route.folder != null) Tool(Icons.AutoMirrored.Rounded.ArrowBack, "Album") { h.back() }
                 Column(Modifier.weight(1f).padding(start = if (folder != null) 12.dp else 0.dp, end = 8.dp)) {
-                    if (folder != null) Text(title, color = DF.Text, style = type.headlineMedium,
+                    if (h.route.folder == PEOPLE) FitText(title, type.headlineMedium, DF.Text)
+                    else if (folder != null) Text(title, color = DF.Text, style = type.headlineMedium,
                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                     else Headline(title, title, type.displaySmall)
                     Text(detail, Modifier.padding(top = 2.dp), DF.Muted, style = type.bodyMedium, maxLines = 1)
@@ -167,7 +172,7 @@ private fun Header(h: Hub) {
                 if (bin && h.trash.isNotEmpty()) {
                     Tool(Icons.Rounded.DeleteForever, "Svuota cestino", DF.Error) { h.erase(h.trash) }
                 }
-                if (h.route != Route(1) && h.route.folder != PLACES && h.route.folder != CLEANUP && !bin && !vault && h.all.isNotEmpty()) {
+                if (h.route != Route(1) && h.route.folder != PLACES && h.route.folder != PEOPLE && h.route.folder != CLEANUP && !bin && !vault && h.all.isNotEmpty()) {
                     Tool(Icons.Rounded.Slideshow, "Presentazione", DF.Primary) {
                         val items = when {
                             h.route.folder != null -> folder?.items.orEmpty()
@@ -227,6 +232,10 @@ private fun Sidebar(h: Hub, selecting: Boolean) {
         if (h.places.isNotEmpty()) Entry(h.route.folder == PLACES, { h.navigate(Route(1, PLACES)) }) { tint ->
             Icon(Icons.Rounded.Place, null, Modifier.padding(horizontal = 4.dp).size(24.dp), tint)
             Text("Luoghi", Modifier.padding(start = 10.dp), tint, style = type.labelLarge)
+        }
+        if (h.groups.isNotEmpty()) Entry(h.route.folder == PEOPLE, { h.navigate(Route(1, PEOPLE)) }) { tint ->
+            Icon(Icons.Rounded.Face, null, Modifier.padding(horizontal = 4.dp).size(24.dp), tint)
+            Text("Persone e animali", Modifier.padding(start = 10.dp), tint, style = type.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         if (h.protection.active) Entry(h.route.folder == VAULT, { h.navigate(Route(1, VAULT)) }) { tint ->
             Icon(Icons.Rounded.Lock, null, Modifier.padding(horizontal = 4.dp).size(24.dp), tint)

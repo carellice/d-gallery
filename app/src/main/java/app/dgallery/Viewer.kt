@@ -67,6 +67,11 @@ fun Viewer(h: Hub, state: ViewerState) {
     var chrome by remember { mutableStateOf(true) }
     var details by remember { mutableStateOf(false) }
     var editing by remember(current.key) { mutableStateOf(false) }
+    var framed by remember { mutableStateOf(false) }
+    var found by remember { mutableStateOf<Pair<String, List<Spotted>>?>(null) }
+    var wrong by remember(current.key) { mutableStateOf<Spotted?>(null) }
+    LaunchedEffect(current.key, h.groups, h.assigned) { found = current.key to h.spotted(current) }
+    val faces = found?.takeIf { it.first == current.key }?.second.orEmpty()
     var drag by remember { mutableFloatStateOf(0f) }
     val y by animateFloatAsState(drag, if (drag == 0f) spring(.74f) else snap(), label = "Trascina")
     val scope = rememberCoroutineScope()
@@ -144,7 +149,7 @@ fun Viewer(h: Hub, state: ViewerState) {
                 if (item.video && active && !editing && !pager.isScrollInProgress) {
                     Movie(item, h.server.headers(item.uri), chrome) { chrome = !chrome }
                 } else {
-                    Photo(item, active, { chrome = !chrome }, { drag = it }, close)
+                    Photo(item, active, { chrome = !chrome }, { drag = it }, close, if (framed && active && drag == 0f) faces else emptyList()) { wrong = it }
                 }
             }
         }
@@ -160,6 +165,7 @@ fun Viewer(h: Hub, state: ViewerState) {
                         Text("${index + 1} di ${state.items.size}", color = DF.Muted, style = type.labelSmall)
                     }
                 }
+                if (faces.isNotEmpty()) Tool(Icons.Rounded.Face, if (framed) "Nascondi i volti" else "Volti", if (framed) DF.Primary else DF.Text) { framed = !framed }
                 Tool(Icons.Rounded.Info, "Dettagli") { details = true }
             }
         }
@@ -213,6 +219,7 @@ fun Viewer(h: Hub, state: ViewerState) {
             close()
         }
     }
+    wrong?.let { face -> Sheet({ wrong = null }) { Assign(h, current, face, faces) { wrong = null } } }
     if (details) Sheet({ details = false }) {
         Text("Dettagli", style = type.headlineMedium)
         Spacer(Modifier.height(16.dp))
@@ -241,8 +248,56 @@ fun Viewer(h: Hub, state: ViewerState) {
     }
 }
 
+/** Di chi è davvero un volto. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun Photo(m: Media, active: Boolean, toggle: () -> Unit, pull: (Float) -> Unit, close: () -> Unit) {
+private fun Assign(h: Hub, m: Media, face: Spotted, all: List<Spotted>, close: () -> Unit) {
+    var name by remember { mutableStateOf("") }
+    val query = name.trim()
+    val others = remember(h.groups, query) { h.candidates(face).filter { it.subject.name.contains(query, ignoreCase = true) } }
+    val mine = h.groups.find { it.subject.id == face.id }
+    val give = { to: Subject? -> close(); h.assign(m, face, to, query) }
+    Text(if (face.name.isNotEmpty()) "Non è ${face.name}?" else if (face.animal) "Che animale è?" else "Chi è?", style = type.headlineSmall)
+    Text("Tocca ${if (face.animal) "quello giusto" else "la persona giusta"} o scrivi un nome nuovo. Cambia solo in questa foto.", Modifier.padding(top = 4.dp, bottom = 14.dp), DF.Muted, style = type.bodyMedium)
+    Field(name, "Nome", androidx.compose.ui.text.input.KeyboardType.Text, true, { if (query.isNotEmpty()) give(null) }) { name = it }
+    if (query.isNotEmpty() && others.none { it.subject.name.equals(query, ignoreCase = true) })
+        GoldButton("È $query", Modifier.padding(top = 12.dp).fillMaxWidth(), dense = true) { give(null) }
+    Spacer(Modifier.height(8.dp))
+    if (mine != null && mine.subject.name.isEmpty())
+        OptionRow(Icons.Rounded.Edit, "Dai un nome a tutto il gruppo", "${count(mine.album.items.size, "elemento", "elementi")} con lo stesso volto") { close(); h.naming = mine.subject }
+    if (mine != null) OptionRow(if (face.animal) Icons.Rounded.Pets else Icons.Rounded.Face, if (face.animal) "È un altro animale" else "È un’altra persona", "Resta senza nome, per ora") { close(); h.assign(m, face, null) }
+    FlowRow(Modifier.padding(top = 14.dp).fillMaxWidth(), Arrangement.spacedBy(14.dp, Alignment.CenterHorizontally), Arrangement.spacedBy(20.dp)) {
+        others.forEach { group ->
+            key(group.album.id) {
+                val here = all.any { it.id == group.subject.id }
+                if (here) Face(group, "Senza nome", "È qui: scambia") { give(group.subject) } else Face(group, "Senza nome") { give(group.subject) }
+            }
+        }
+    }
+}
+
+/** Chi si è trovato nella foto: i riquadri stanno dentro l'immagine, larga e alta [real], e si ingrandiscono con lei. */
+@Composable
+private fun Frames(faces: List<Spotted>, real: Size, zoom: Float, pick: (Spotted) -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
+    val fit = minOf(maxWidth / real.width.coerceAtLeast(1f), maxHeight / real.height.coerceAtLeast(1f))
+    val (w, h) = fit * real.width to fit * real.height
+    faces.forEach { f ->
+        val color = if (f.name.isEmpty()) DF.Text else DF.Primary
+        Box(Modifier.offset((maxWidth - w) / 2 + w * f.box[0], (maxHeight - h) / 2 + h * f.box[1]).size(w * f.box[2], h * f.box[3])
+            .semantics { contentDescription = f.name.ifEmpty { "Senza nome" } + ": cambia" }.press { pick(f) }) {
+            Box(Modifier.matchParentSize().border(2.dp / zoom, color, RoundedCornerShape(14.dp)))
+            // Sotto il volto, o in cima se sotto non resta foto.
+            Text(f.name.ifEmpty { if (f.animal) "Che animale è?" else "Chi è?" }, Modifier.align(if (f.box[1] + f.box[3] > .9f) Alignment.TopCenter else Alignment.BottomCenter).layout { m, _ ->
+                val label = m.measure(androidx.compose.ui.unit.Constraints())
+                layout(0, 0) { label.placeWithLayer(-label.width / 2, (-4.dp / zoom).roundToPx()) { scaleX = 1f / zoom; scaleY = scaleX; transformOrigin = TransformOrigin(.5f, 0f) } }
+            }.clip(CircleShape).background(DF.SurfaceContainer).border(1.dp, DF.LineStrong, CircleShape).padding(12.dp, 5.dp),
+                if (f.name.isEmpty()) DF.Primary else DF.Text, style = type.labelLarge, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+internal fun Photo(m: Media, active: Boolean, toggle: () -> Unit, pull: (Float) -> Unit, close: () -> Unit, faces: List<Spotted> = emptyList(), pick: (Spotted) -> Unit = {}) {
     var zoom by remember(active) { mutableFloatStateOf(1f) }
     var pan by remember(active) { mutableStateOf(Offset.Zero) }
     var touching by remember { mutableStateOf(false) }
@@ -251,6 +306,8 @@ internal fun Photo(m: Media, active: Boolean, toggle: () -> Unit, pull: (Float) 
     val context = LocalContext.current
     // Se il NAS non risponde si ripiega su ciò che è già nella cache: prima la versione per lo schermo, poi la miniatura.
     var missing by remember(m.key) { mutableIntStateOf(0) }
+    // Android dà larghezza e altezza del file: una foto scattata in verticale può averle scambiate, l'immagine caricata no.
+    var real by remember(m.key) { mutableStateOf(Size(m.width.toFloat(), m.height.toFloat())) }
     val large = m.remote && zoom > 1f && m.screen != m.uri && missing == 0
     val model = remember(m, zoom > 1f, missing) {
         ImageRequest.Builder(context).data(if (large) Uri.parse("${m.screen}&large=1") else if (missing < 2) m.screen else m.tile)
@@ -303,9 +360,11 @@ internal fun Photo(m: Media, active: Boolean, toggle: () -> Unit, pull: (Float) 
             pan = Offset.Zero
         })
     }) {
-        AsyncImage(model, m.name, Modifier.fillMaxSize().graphicsLayer {
+        val moved = Modifier.fillMaxSize().graphicsLayer {
             scaleX = scale; scaleY = scale; translationX = shift.x; translationY = shift.y
-        }, contentScale = ContentScale.Fit, onError = { if (m.remote && missing < 2) missing = if (large) 1 else 2 })
+        }
+        AsyncImage(model, m.name, moved, contentScale = ContentScale.Fit, onSuccess = { it.painter.intrinsicSize.let { size -> if (size.isSpecified) real = size } }, onError = { if (m.remote && missing < 2) missing = if (large) 1 else 2 })
+        androidx.compose.animation.AnimatedVisibility(faces.isNotEmpty(), moved, enter = fadeIn(), exit = fadeOut()) { Frames(faces, real, scale, pick) }
     }
 }
 

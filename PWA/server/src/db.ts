@@ -31,7 +31,7 @@ CREATE INDEX IF NOT EXISTS index_media_hash ON media (hash);
 CREATE INDEX IF NOT EXISTS index_media_rev ON media (rev);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS subject (id INTEGER PRIMARY KEY AUTOINCREMENT, animal INTEGER NOT NULL, name TEXT NOT NULL, sum BLOB NOT NULL);
-CREATE TABLE IF NOT EXISTS face (media INTEGER NOT NULL, subject INTEGER NOT NULL, x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL,
+CREATE TABLE IF NOT EXISTS face (media INTEGER NOT NULL, subject INTEGER NOT NULL, x REAL NOT NULL, y REAL NOT NULL, w REAL NOT NULL, h REAL NOT NULL, vector BLOB,
   PRIMARY KEY (media, subject)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS index_face_subject ON face (subject);
 CREATE TABLE IF NOT EXISTS looked (media INTEGER PRIMARY KEY);
@@ -77,6 +77,8 @@ function open(owner: Owner): UserData {
   for (const [name, type] of missing) db.exec(`ALTER TABLE media ADD COLUMN ${name} ${type}`)
   // Every file is read again to fill the new fields, and the clients, with another epoch, download everything again.
   if (missing.length) db.exec("UPDATE media SET read = 0; DELETE FROM meta WHERE key = 'epoch'")
+  // Added after 1.2.1: the faces found before stay without it.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('face') WHERE name = 'vector'").get()) db.exec('ALTER TABLE face ADD COLUMN vector BLOB')
   db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('epoch', ?)").run(randomBytes(6).toString('hex'))
   const { value: epoch } = db.prepare("SELECT value FROM meta WHERE key = 'epoch'").get() as { value: string }
   const { rev } = db.prepare('SELECT COALESCE(MAX(rev), 0) AS rev FROM media').get() as { rev: number }

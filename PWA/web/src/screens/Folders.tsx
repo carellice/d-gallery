@@ -1,7 +1,7 @@
-import { useMemo, useRef, useState } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { count, monthLabel, type Item } from '../../../shared/media.ts'
-import { CLEANUP, navigate, personFolder, placeFolder, PLACES, portraitUrl, SCREENSHOTS, set, similarOf, thumbUrl, TRASH, useStore, VAULT, type Album, type Person } from '../lib/store.ts'
-import { Appear, Bouncy, Gap, gold, Icon, Pill, type IconName } from '../components/ui.tsx'
+import { CLEANUP, getStore, navigate, PEOPLE, personFolder, placeFolder, PLACES, portraitUrl, SCREENSHOTS, set, similarOf, thumbUrl, TRASH, useStore, VAULT, type Album, type Person } from '../lib/store.ts'
+import { Appear, Bouncy, Chip, Gap, gold, Icon, Pill, type IconName } from '../components/ui.tsx'
 
 /** Trash, memories, people, folders (Grid.kt Folders). */
 export function Folders({ bottom }: { bottom: number }) {
@@ -66,7 +66,12 @@ export function Folders({ bottom }: { bottom: number }) {
         const shown = people.filter((p) => p.animal === animal)
         return shown.length > 0 && (
           <section key={title} style={{ paddingTop: 26 }}>
-            <h2 className="t-headline-s">{title}</h2>
+            <div className="row" style={{ justifyContent: 'space-between' }}>
+              <h2 className="t-headline-s">{title}</h2>
+              <Bouncy onClick={() => { navigate({ tab: 1, folder: PEOPLE }); set({ filter: animal ? 2 : 1 }) }} label={`Vedi tutti: ${title}`} className="row" style={{ minHeight: 44, margin: '-9px -6px -9px 0', color: gold }}>
+                <span className="t-label-l">Vedi tutti</span><Icon name="chevron_right" size={20} />
+              </Bouncy>
+            </div>
             <Row gap={14}>{shown.map((p, i) => <Appear key={p.id} index={i} style={{ flexShrink: 0 }}><Portrait person={p} /></Appear>)}</Row>
           </section>
         )
@@ -88,6 +93,26 @@ export function Places({ bottom }: { bottom: number }) {
       <Cards albums={shown} open={(name) => navigate({ tab: 1, folder: placeFolder(name) })} />
       {!shown.length && <div className="t-body-m" style={{ padding: 40, textAlign: 'center' }}>{query ? 'Nessun luogo con questo nome' : 'Le foto e i video con la posizione appariranno qui.'}</div>}
       <div className="t-body-s" style={{ padding: '22px 0 0', textAlign: 'center' }}>Nomi dei luoghi: GeoNames, CC BY 4.0</div>
+    </div>
+  )
+}
+
+let peopleAt = 0 // where the page was, to find it again coming back from a person
+
+/** Everybody at once (Grid.kt People). */
+export function People({ bottom }: { bottom: number }) {
+  const people = useStore((s) => s.people)
+  const query = useStore((s) => s.query.trim().toLowerCase())
+  const filter = useStore((s) => s.filter)
+  const page = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => { page.current!.scrollTop = peopleAt }, [])
+  const both = people.some((p) => p.animal) && people.some((p) => !p.animal)
+  const shown = people.filter((p) => (!both || !filter || p.animal === (filter === 2)) && p.name.toLowerCase().includes(query))
+  return (
+    <div ref={page} className="fill scroll" style={{ padding: `4px 20px ${bottom}px` }} onScroll={(e) => { peopleAt = e.currentTarget.scrollTop }}>
+      {both && <div className="row" style={{ gap: 8, paddingBottom: 18 }}>{['Tutti', 'Persone', 'Animali'].map((label, i) => <Chip key={label} text={label} active={filter === i} onClick={() => set({ filter: i })} />)}</div>}
+      <div className="people">{shown.map((p, i) => <Appear key={p.id} index={i}><Portrait person={p} /></Appear>)}</div>
+      {!shown.length && <div className="t-body-m" style={{ padding: 40, textAlign: 'center' }}>{query ? 'Nessuno con questo nome' : 'Chi compare in almeno due foto apparirà qui.'}</div>}
     </div>
   )
 }
@@ -118,14 +143,14 @@ function Row({ gap, children }: { gap: number; children: React.ReactNode }) {
 }
 
 /** A face, or the whole photo when it can't be cut out (Grid.kt Face). */
-function Portrait({ person }: { person: Person }) {
+export function Portrait({ person, open, detail }: { person: Person; open?: () => void; detail?: string }) {
   const [broken, setBroken] = useState(false)
   return (
-    <Bouncy onClick={() => navigate({ tab: 1, folder: personFolder(person.id) })} label={person.name || 'Dai un nome'} className="column" style={{ width: 92, alignItems: 'center' }}>
+    <Bouncy onClick={open ?? (() => navigate({ tab: 1, folder: personFolder(person.id), from: getStore().route.folder }))} label={person.name || (open ? 'Senza nome' : 'Dai un nome')} className="column" style={{ width: 92, alignItems: 'center' }}>
       <img className="cover" src={broken ? thumbUrl(person.items[0]) : portraitUrl(person)} alt="" draggable={false} onError={() => setBroken(true)}
         style={{ width: 88, height: 88, borderRadius: 99, border: '1px solid var(--line-strong)', background: 'var(--surface-higher)' }} />
-      <div className="t-label-l ellipsis" style={{ paddingTop: 8, maxWidth: '100%', color: person.name ? undefined : gold }}>{person.name || 'Dai un nome'}</div>
-      <div className="t-body-s">{count(person.items.length, 'elemento', 'elementi')}</div>
+      <div className="t-label-l ellipsis" style={{ paddingTop: 8, maxWidth: '100%', color: person.name ? undefined : gold }}>{person.name || (open ? 'Senza nome' : 'Dai un nome')}</div>
+      <div className="t-body-s">{detail ?? count(person.items.length, 'elemento', 'elementi')}</div>
     </Bouncy>
   )
 }

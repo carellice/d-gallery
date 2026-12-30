@@ -63,7 +63,8 @@ Il server rilegge la cartella all'avvio e ogni ora; per farlo subito, Opzioni �
 - Gli **screenshot** si riconoscono da soli (nome, cartella o ciò che scrive l'iPhone) e stanno in una pagina loro, in Album, fuori
   dalla galleria.
 - **Persone e animali** li riconosce l'app Android, con *Persone e animali* attivo; il server tiene gruppi e nomi uguali
-  per tutti i dispositivi. Dal browser si vedono in Album e si possono rinominare. Serve l'app 4.2.0 o successiva.
+  per tutti i dispositivi. Dal browser si vedono in Album, tutti insieme con *Vedi tutti*, e si possono rinominare. In una foto aperta il tasto
+  *Volti* mostra chi è stato trovato e dove: toccando un volto si corregge di chi è. Serve l'app 4.2.0 o successiva.
 - **Luoghi**, in Album, raggruppa foto e video per il posto in cui sono stati fatti. Il nome viene da un elenco sul
   server ([GeoNames](https://www.geonames.org), CC BY 4.0): nessuna posizione esce da casa.
 - **Pulizia**, in Album, mette insieme le foto quasi uguali e propone la migliore da tenere. Le altre vanno nel cestino

@@ -42,6 +42,9 @@ class Found(val animal: Boolean, val box: RectF, val vector: FloatArray)
 /** Un volto come si manda al server. [box]: sinistra, alto, larghezza e altezza, da 0 a 1 della foto. */
 class Seen(val animal: Boolean, val name: String, val box: FloatArray, val vector: FloatArray)
 
+/** Un volto in una foto aperta: di chi è ([Subject.id]), e la sua riga in [FaceStore] se lo sa il telefono e non il server. */
+class Spotted(val id: Long, val animal: Boolean, val name: String, val box: FloatArray, val row: Long = 0)
+
 /** Quanto due vettori si somigliano, da -1 a 1. */
 internal fun likeness(a: FloatArray, b: FloatArray): Float {
     var s = 0f
@@ -340,6 +343,42 @@ class FaceStore(context: Context, path: String? = File(context.noBackupFilesDir,
         buildList { while (c.moveToNext()) add(Seen(c.getInt(0) == 1, c.getString(1), floats(c.getBlob(2)), floats(c.getBlob(3)))) }
     }
 
+    /** Chi c'è in una foto già vista e dove, da sinistra a destra: anche i passanti. */
+    fun spotted(media: String): List<Spotted> = readableDatabase.rawQuery(
+        "SELECT s.id, s.animal, s.name, f.box, f.rowid FROM face f JOIN subject s ON s.id = f.subject WHERE f.media = ? AND f.box IS NOT NULL", arrayOf(media)).use { c ->
+        buildList { while (c.moveToNext()) add(Spotted(c.getLong(0), c.getInt(1) == 1, c.getString(2), floats(c.getBlob(3)), c.getLong(4))) }
+    }.sortedBy { it.box[0] }
+
+    /**
+     * Quel volto non è di chi si credeva: è di [to], di chi ha già questo nome, o di qualcuno di nuovo. Se quello giusto è già nella foto i due
+     * si scambiano: nessuno compare due volte nello stesso scatto. Ritorna di chi è ora, e i soggetti a cui serve un altro ritratto.
+     */
+    fun move(row: Long, to: Long?, name: String): Pair<Long, Set<Long>>? {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val (media, from) = db.rawQuery("SELECT media, subject FROM face WHERE rowid = ?", arrayOf("$row")).use { if (it.moveToFirst()) it.getString(0) to it.getLong(1) else return null }
+            val known = to ?: named(db, name, from)
+            if (known == from) return from to emptySet()
+            val id = known ?: db.compileStatement("INSERT INTO subject(animal, name, cover) SELECT animal, ?, x'' FROM subject WHERE id = ?").use {
+                it.bindString(1, name); it.bindLong(2, from); it.executeInsert()
+            }
+            val swap = android.content.ContentValues().apply { put("subject", from) }.let { db.update("face", it, "media = ? AND subject = ?", arrayOf(media, "$id")) } > 0
+            db.execSQL("UPDATE face SET subject = ? WHERE rowid = ?", arrayOf<Any>(id, row))
+            val alone = db.delete("subject", "id = ? AND NOT EXISTS (SELECT 1 FROM face WHERE subject = ?)", arrayOf("$from", "$from")) > 0
+            db.setTransactionSuccessful()
+            return id to setOfNotNull(from.takeIf { !alone }, id.takeIf { known == null || swap })
+        } finally { db.endTransaction() }
+    }
+
+    /** Chi ha questo nome tra i soggetti dello stesso tipo di [like]. */
+    private fun named(db: SQLiteDatabase, name: String, like: Long): Long? = if (name.isEmpty()) null else db.rawQuery(
+        "SELECT id, name FROM subject WHERE animal = (SELECT animal FROM subject WHERE id = ?)", arrayOf("$like")).use { c ->
+        var match: Long? = null
+        while (c.moveToNext()) if (c.getString(1).equals(name, ignoreCase = true)) match = c.getLong(0)
+        match
+    }
+
     /** [all]: anche chi si è visto in una foto sola. */
     fun subjects(all: Boolean = false): List<Subject> {
         val keys = HashMap<Long, HashSet<String>>()
@@ -365,13 +404,7 @@ class FaceStore(context: Context, path: String? = File(context.noBackupFilesDir,
         val db = writableDatabase
         db.beginTransaction()
         try {
-            val same = if (name.isEmpty()) null else db.rawQuery(
-                "SELECT id, name FROM subject WHERE id <> ? AND animal = (SELECT animal FROM subject WHERE id = ?)",
-                arrayOf("$id", "$id")).use { c ->
-                var match: Long? = null
-                while (c.moveToNext()) if (c.getString(1).equals(name, ignoreCase = true)) match = c.getLong(0)
-                match
-            }
+            val same = named(db, name, id).takeIf { it != id }
             if (same == null) db.execSQL("UPDATE subject SET name = ? WHERE id = ?", arrayOf<Any>(name, id))
             else {
                 db.execSQL("UPDATE face SET subject = ? WHERE subject = ?", arrayOf<Any>(same, id))

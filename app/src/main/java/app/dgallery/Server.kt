@@ -426,6 +426,20 @@ class Server private constructor(private val context: Context) {
     /** Ritorna l'id che resta: due gruppi con lo stesso nome diventano uno. */
     suspend fun rename(subject: Long, name: String): Long = post("/api/faces/$subject/name", JSONObject().put("name", name)).getLong("id").also { sync() }
 
+    /** Chi c'è in questa foto e dove, da sinistra a destra. */
+    suspend fun spotted(media: Long): List<Spotted> = withContext(Dispatchers.IO) {
+        val c = config ?: return@withContext emptyList()
+        val found = http(c.url, "/api/media/$media/faces", "GET", c.token) { conn -> conn.check(); JSONArray(conn.inputStream.bufferedReader().use { it.readText() }) }
+        List(found.length()) { found.getJSONObject(it) }.map { f ->
+            val box = f.getJSONArray("box")
+            Spotted(-f.getLong("subject"), f.getBoolean("animal"), f.getString("name"), FloatArray(4) { box.getDouble(it).toFloat() })
+        }
+    }
+
+    /** In questa foto non è [from] ma [to], o chi ha questo nome, o qualcuno di nuovo. Ritorna di chi è ora il volto. */
+    suspend fun move(media: Long, from: Long, to: Long?, name: String): Long =
+        post("/api/media/$media/faces", JSONObject().put("from", from).apply { if (to != null) put("to", to) else put("name", name) }).getLong("id").also { sync() }
+
     suspend fun clearFaces() { post("/api/faces/clear", JSONObject()); sync() }
 
     /** Cestino, ripristino o eliminazione sul server. */

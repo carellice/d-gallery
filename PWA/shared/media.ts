@@ -64,6 +64,9 @@ export type Faces = {
   looked?: number[]
 }
 
+/** GET /api/media/<id>/faces: one of the faces in a photo. The name is "" until somebody gives one. */
+export type PhotoFace = { subject: number; animal: boolean; name: string; box: Box }
+
 /** Days in the trash before the server deletes the file, like Android's own trash. */
 export const TRASH_DAYS = 30
 

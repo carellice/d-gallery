@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { animate, AnimatePresence, motion, useMotionValue, useTransform, type MotionValue } from 'framer-motion'
-import { bytes, dayLabel, duration, type Item } from '../../../shared/media.ts'
+import { bytes, dayLabel, duration, type Item, type PhotoFace } from '../../../shared/media.ts'
+import { api } from '../lib/api.ts'
 import { albumOf, back, download, favorite, fileUrl, getStore, previewUrl, set, share, thumbUrl, trash, useStore } from '../lib/store.ts'
 import { Action, Bouncy, danger, gold, Gap, Icon, Sheet, Tool, type IconName } from '../components/ui.tsx'
 import { enterDefault, spring, tween } from '../components/motion.ts'
+import { Frames } from './Faces.tsx'
 import { TrashActions } from './Library.tsx'
 import { ProtectedActions } from './Protected.tsx'
 
@@ -24,6 +26,8 @@ export function Viewer() {
   const [pulling, setPulling] = useState(false)
   const [settled, setSettled] = useState(false)
   const [details, setDetails] = useState(false)
+  const [framed, setFramed] = useState(false)
+  const faces = useFaces(item)
   const [size, setSize] = useState({ w: innerWidth, h: innerHeight })
   /** Which photo is on screen, with decimals while the finger moves. */
   const position = useMotionValue(index)
@@ -101,7 +105,7 @@ export function Viewer() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (getStore().confirm || getStore().protecting || details) return
+      if (getStore().confirm || getStore().protecting || getStore().assigning || getStore().naming || details) return
       if (e.key === 'ArrowRight') go(getStore().viewer!.index + 1)
       if (e.key === 'ArrowLeft') go(getStore().viewer!.index - 1)
     }
@@ -130,7 +134,7 @@ export function Viewer() {
           <Slide key={items[i].id} at={i} position={position} width={size.w}>
             {items[i].video
               ? <Movie item={items[i]} active={i === index && settled && !pulling} chrome={tools} />
-              : <Photo item={items[i]} zoom={i === index ? zoom : null} />}
+              : <Photo item={items[i]} zoom={i === index ? zoom : null} faces={i === index && framed && settled && !pulling ? faces : []} size={size} />}
           </Slide>
         ))}
       </div>
@@ -146,6 +150,7 @@ export function Viewer() {
                   <div className="t-label-s" style={{ color: 'var(--muted)' }}>{index + 1} di {items.length}</div>
                 </div>
               </div>
+              {faces.length > 0 && <div style={{ pointerEvents: 'auto' }}><Tool icon="face" label={framed ? 'Nascondi i volti' : 'Volti'} color={framed ? gold : undefined} onClick={() => setFramed(!framed)} /></div>}
               <div style={{ pointerEvents: 'auto' }}><Tool icon="info" label="Dettagli" onClick={() => setDetails(true)} /></div>
             </motion.div>
           )}
@@ -190,6 +195,21 @@ export function Viewer() {
     </div>
   )
 }
+
+/** Who was found in this photo; asked again when the groups change. */
+function useFaces(item: Item): PhotoFace[] {
+  const people = useStore((s) => s.people)
+  const [found, setFound] = useState<{ id: number; faces: PhotoFace[] }>({ id: 0, faces: [] })
+  const has = !item.video && item.id > 0 && !item.trashedAt
+  useEffect(() => {
+    if (!has) return
+    let live = true
+    api<PhotoFace[]>(`/api/media/${item.id}/faces`).then((faces) => { if (live) setFound({ id: item.id, faces }) }, () => { /* no connection: no button */ })
+    return () => { live = false }
+  }, [item.id, has, people])
+  return has && found.id === item.id ? found.faces : NOBODY
+}
+const NOBODY: PhotoFace[] = []
 
 function Slide({ at, position, width, children }: { at: number; position: MotionValue<number>; width: number; children: React.ReactNode }) {
   const away = (p: number) => Math.min(1, Math.abs(at - p))
@@ -350,7 +370,7 @@ function useGestures({ root, size, position, pull, go, zoom, setPulling, count, 
   }
 }
 
-function Photo({ item, zoom }: { item: Item; zoom: Zoom | null }) {
+function Photo({ item, zoom, faces, size }: { item: Item; zoom: Zoom | null; faces: PhotoFace[]; size: { w: number; h: number } }) {
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [thumb, setThumb] = useState(true)
   const large = zoom?.close ?? false
@@ -364,6 +384,7 @@ function Photo({ item, zoom }: { item: Item; zoom: Zoom | null }) {
       <img src={previewUrl(item)} alt={item.name} draggable={false} onLoad={() => setState('ready')} onError={() => setState('failed')} style={{ opacity: state === 'ready' ? 1 : 0 }} />
       {wide && item.mime !== 'image/gif' && <img src={previewUrl(item, true)} alt="" draggable={false} />}
       {state === 'failed' && !thumb && <Broken item={item} />}
+      <AnimatePresence>{faces.length > 0 && <Frames item={item} faces={faces} size={size} scale={zoom?.scale ?? one} />}</AnimatePresence>
     </motion.div>
   )
 }

@@ -142,9 +142,12 @@ input::-webkit-search-cancel-button { display: none; }
 .similar .mark { top: 6px; right: 6px; width: 24px; height: 24px; justify-content: center; color: var(--error); }
 .similar .on .mark { color: var(--on-primary); background: linear-gradient(135deg, var(--primary), var(--primary-strong)); }
 .similar .best { left: 6px; bottom: 6px; gap: 3px; padding: 2px 8px 2px 5px; color: var(--primary); }
+.people { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 20px 10px; justify-items: center; }
 .folders { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
 
 /* --- viewer --- */
+.face { position: absolute; border-style: solid; border-radius: 14px; box-shadow: 0 0 0 1px #0506; }
+.face .name { position: absolute; left: 50%; top: calc(100% - 4px); transform-origin: top; padding: 5px 12px; border-radius: 99px; background: #12100cf0; border: 1px solid var(--line-strong); white-space: nowrap; }
 .viewer { position: absolute; inset: 0; z-index: 20; touch-action: none; }
 .viewer img, .viewer video { -webkit-user-drag: none; -webkit-touch-callout: none; }
 .slide { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }

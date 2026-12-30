@@ -53,7 +53,9 @@ Il confronto avviene sul telefono e, per le foto sul NAS, sul tuo server.
 
 ## Persone e animali
 
-Nella pagina Album tocca **Persone e animali** per attivare il riconoscimento, spento finché non lo scegli. D Gallery cerca i volti e gli animali nelle foto e raggruppa quelli che si somigliano. Chi compare in almeno due foto ha la sua cartella. Aprila e tocca la matita per darle un nome. Se la stessa persona finisce in due gruppi, dai a entrambi lo stesso nome: diventano uno solo.
+Nella pagina Album tocca **Persone e animali** per attivare il riconoscimento, spento finché non lo scegli. D Gallery cerca i volti e gli animali nelle foto e raggruppa quelli che si somigliano. Chi compare in almeno due foto ha la sua cartella. Aprila e tocca la matita per darle un nome. Se la stessa persona finisce in due gruppi, dai a entrambi lo stesso nome: diventano uno solo. **Vedi tutti** apre una pagina con tutte le persone e gli animali insieme, da filtrare o cercare per nome.
+
+Se in una foto aperta c’è un volto riconosciuto, in alto compare il tasto **Volti**: mostra chi è stato trovato, con un riquadro e il nome. Tocca un riquadro per correggerlo: scegli la persona giusta, scrivi un nome nuovo o indica che è qualcun altro. Se la persona giusta era già nella stessa foto, i due volti si scambiano. Vale solo per quella foto.
 
 La ricerca avviene sul telefono, mentre l’app è aperta, e riprende da dove era rimasta. Dei video guarda il primo fotogramma. Gli animali si riconoscono dall’aspetto complessivo, quindi due animali molto simili possono finire insieme. Volti e nomi restano fuori dai backup di Android. Dalle opzioni puoi spegnere il riconoscimento o usare **Cancella volti e nomi**.
 
