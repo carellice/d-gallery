@@ -1,5 +1,9 @@
 package app.dgallery
 
+import android.content.ActivityNotFoundException
+import android.provider.ContactsContract
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -18,6 +22,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -320,10 +325,19 @@ internal fun RowScope.TrashActions(h: Hub, items: () -> List<Media>) {
     Action(Icons.Rounded.DeleteForever, "Elimina per sempre", Modifier.weight(1f), DF.Error) { h.erase(items()) }
 }
 
-/** Il nome di una persona o di un animale. */
+/** Il nome di una persona o di un animale: scritto, o preso da un contatto del telefono. */
 @Composable
 fun NameDialog(h: Hub, subject: Subject) {
     var name by remember(subject.id) { mutableStateOf(subject.name) }
+    val context = LocalContext.current
+    // La rubrica del telefono dà accesso al solo contatto toccato: non serve il permesso di leggerli tutti.
+    val contact = rememberLauncherForActivityResult(ActivityResultContracts.PickContact()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        val picked = try {
+            context.contentResolver.query(uri, arrayOf(ContactsContract.Contacts.DISPLAY_NAME_PRIMARY), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+        } catch (_: SecurityException) { null }
+        if (picked.isNullOrBlank()) h.toast = "Questo contatto non ha un nome" else name = picked
+    }
     val focus = remember { FocusRequester() }
     androidx.compose.ui.window.Dialog({ h.naming = null }) {
         Column(Modifier.widthIn(max = 420.dp).card().padding(22.dp)) {
@@ -341,6 +355,9 @@ fun NameDialog(h: Hub, subject: Subject) {
                     }
                 })
             Text("Due gruppi con lo stesso nome diventano uno solo.", Modifier.padding(top = 10.dp), DF.Muted, style = type.bodySmall)
+            if (!subject.animal) GoldButton("Scegli dai contatti", Modifier.padding(top = 14.dp).fillMaxWidth(), Icons.Rounded.Contacts, filled = false) {
+                try { contact.launch(null) } catch (_: ActivityNotFoundException) { h.toast = "Su questo telefono non c’è una rubrica" }
+            }
             Row(Modifier.padding(top = 20.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 GoldButton("Annulla", Modifier.weight(1f), filled = false) { h.naming = null }
                 GoldButton("Salva", Modifier.weight(1f)) { h.rename(subject, name) }

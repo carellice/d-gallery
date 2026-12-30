@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { api, authEvents } from './lib/api.ts'
-import { back, canGoBack, getStore, loadCache, read, refresh, rename, set, setSession, useStore, watchHistory, type Person } from './lib/store.ts'
+import { back, canGoBack, getStore, loadCache, read, refresh, rename, set, setSession, toast, useStore, watchHistory, type Person } from './lib/store.ts'
 import { registerServiceWorker } from './lib/update.ts'
 import { Aurora } from './components/Aurora.tsx'
 import { Dialog, Field, Gap, GoldButton, Toast } from './components/ui.tsx'
@@ -115,10 +115,20 @@ function Main() {
   )
 }
 
-/** The name of a person or an animal (Screens.kt NameDialog). */
+/** The phone's own contact picker, where the browser has one (Chrome on Android, over https). */
+const contacts = (navigator as { contacts?: { select(fields: ['name']): Promise<{ name?: string[] }[]> } }).contacts
+
+/** The name of a person or an animal, typed or taken from a contact (Screens.kt NameDialog). */
 function NameForm({ person }: { person: Person }) {
   const [name, setName] = useState(person.name)
   const save = () => void rename(person, name)
+  const pick = async () => {
+    const [chosen] = await contacts!.select(['name']).catch(() => [])
+    if (!chosen) return
+    const full = chosen.name?.find((n) => n.trim())
+    if (full) setName(full)
+    else toast('Questo contatto non ha un nome')
+  }
   return (
     <>
       <h2 className="t-headline-s">{person.animal ? 'Come si chiama questo animale?' : 'Chi è?'}</h2>
@@ -126,6 +136,7 @@ function NameForm({ person }: { person: Person }) {
       <Field value={name} onChange={setName} placeholder="Nome" autoFocus onDone={save} />
       <Gap h={10} />
       <div className="t-body-s">Due gruppi con lo stesso nome diventano uno solo.</div>
+      {contacts && !person.animal && <><Gap h={14} /><GoldButton text="Scegli dai contatti" icon="contacts" filled={false} dense style={{ width: '100%' }} onClick={() => void pick()} /></>}
       <Gap h={20} />
       <div className="row" style={{ gap: 10 }}>
         <GoldButton text="Annulla" filled={false} dense style={{ flex: 1 }} onClick={() => set({ naming: null })} />
