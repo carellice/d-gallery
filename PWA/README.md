@@ -114,6 +114,7 @@ La copia riguarda account e libreria, **non** foto e video.
 
 - L'editor (ritaglio, rotazione, taglio dei video) c'è solo nell'app Android.
 - La ricerca di volti e animali la fa solo l'app Android; la PWA mostra ciò che ha trovato.
+- Il testo nelle foto lo riconosce solo l'app Android.
 - Il backup automatico lo fa solo l'app Android: un browser non può leggere le foto del telefono da solo.
 - Senza rete la PWA mostra la libreria e le immagini già viste, mai quelle protette.
 - Dentro la sezione protetta l'app Android blocca le schermate; un browser non può farlo.

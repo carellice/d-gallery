@@ -61,6 +61,12 @@ La ricerca avviene sul telefono, mentre l’app è aperta, e riprende da dove er
 
 Se il NAS è collegato, gruppi e nomi stanno lì e sono uguali su tutti i tuoi dispositivi, anche nel browser: un nome dato da una parte compare dappertutto. Basta un telefono con il riconoscimento attivo. In Wi-Fi guarda anche le foto che stanno solo sul NAS, caricate dal browser o da un altro telefono, in una versione ridotta. Al NAS vanno i vettori dei volti, cioè i numeri che dicono chi somiglia a chi, e la loro posizione nella foto. **Cancella volti e nomi** li toglie anche da lì.
 
+## Testo nelle foto
+
+Apri una foto in cui c’è scritto qualcosa, come un cartello, uno scontrino o un foglio: in alto compare il tasto **Testo**. Toccalo e le parole si evidenziano sulla foto. Tocca una parola o trascina il dito fino a dove ti serve, poi scegli **Copia** o **Condividi**. Se non scegli niente, **Copia tutto** prende tutto il testo. Con due dita puoi ingrandire anche mentre scegli.
+
+La lettura avviene sul telefono, anche senza rete, e la foto non esce da lì. Riconosce l’alfabeto latino, anche se la foto è storta o di traverso. Non legge i video, le foto nel cestino e quelle nella sezione protetta. Il testo non entra nella ricerca.
+
 ## Sezione protetta
 
 Nelle opzioni tocca **Sezione protetta** e scegli un PIN da 6 a 12 cifre. Poi apri una foto o un video, o selezionane più d’uno, e tocca **Proteggi**: escono dalla galleria, dagli album, dalle persone, dai luoghi e dalla ricerca, e si ritrovano solo in **Album**, nella pagina **Protetta**. Si apre con il PIN oppure, se lo attivi dalle sue opzioni, con l’impronta o il volto. Si richiude da sola quando lasci la pagina o l’app. Dentro le schermate e le registrazioni sono bloccate, e l’anteprima tra le app recenti resta nera. **Togli da qui** riporta la foto in galleria, **Elimina per sempre** non passa dal cestino.
@@ -105,4 +111,4 @@ Servono JDK 17 e Android SDK 36. Esegui `./gradlew :app:assembleDebug` e, con un
 
 ## Licenza
 
-[MIT](LICENSE). Il riconoscimento usa [ONNX Runtime](https://onnxruntime.ai) (MIT) e i modelli [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) (MIT), [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface), [YOLOX-nano](https://github.com/Megvii-BaseDetection/YOLOX) e [DINOv2-small](https://huggingface.co/onnx-community/dinov2-small) (Apache 2.0). I nomi dei luoghi vengono da [GeoNames](https://www.geonames.org) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), ridotti da `PWA/tools/luoghi.mjs`. I font Bricolage Grotesque e Inter sono distribuiti con licenza [SIL OFL 1.1](https://openfontlicense.org).
+[MIT](LICENSE). Il riconoscimento usa [ONNX Runtime](https://onnxruntime.ai) (MIT) e i modelli [YuNet](https://github.com/opencv/opencv_zoo/tree/main/models/face_detection_yunet) (MIT), [SFace](https://github.com/opencv/opencv_zoo/tree/main/models/face_recognition_sface), [YOLOX-nano](https://github.com/Megvii-BaseDetection/YOLOX) e [DINOv2-small](https://huggingface.co/onnx-community/dinov2-small) (Apache 2.0). Il testo nelle foto lo legge [ML Kit](https://developers.google.com/ml-kit/vision/text-recognition/v2) di Google, sul telefono e senza l’invio di statistiche. I nomi dei luoghi vengono da [GeoNames](https://www.geonames.org) ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), ridotti da `PWA/tools/luoghi.mjs`. I font Bricolage Grotesque e Inter sono distribuiti con licenza [SIL OFL 1.1](https://openfontlicense.org).

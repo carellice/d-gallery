@@ -48,6 +48,8 @@
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
+        <!-- Da qui il lettore del testo (ML Kit) manderebbe a Google le sue statistiche: senza, non parte niente. -->
+        <service android:name="com.google.android.datatransport.runtime.backends.TransportBackendDiscovery" tools:node="remove" />
         <provider android:name=".VaultProvider" android:authorities="app.dgallery.protetti" android:exported="false" />
         <provider
             android:name="androidx.core.content.FileProvider"

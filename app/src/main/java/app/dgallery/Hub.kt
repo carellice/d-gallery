@@ -55,11 +55,11 @@ private enum class Act { TRASH, RESTORE, DELETE }
 /** [items] ancora da fare; [then] parte solo quando Android ha fatto tutto. */
 private class Work(val act: Act, val items: List<Media>, val message: String, val refused: String? = null, val then: suspend () -> Unit)
 
-/** La foto, o il primo fotogramma del video, già dritta e, se non si dice altro, abbastanza grande per i volti. */
-internal suspend fun picture(context: Context, m: Media, side: Int = 1280, exact: Boolean = false): Bitmap? = SingletonImageLoader.get(context).execute(
+/** La foto, o il primo fotogramma del video, già dritta e, se non si dice altro, abbastanza grande per i volti. [open]: è sullo schermo, dal NAS è già arrivata. */
+internal suspend fun picture(context: Context, m: Media, side: Int = 1280, exact: Boolean = false, open: Boolean = false): Bitmap? = SingletonImageLoader.get(context).execute(
     ImageRequest.Builder(context).data(m.screen).size(side).allowHardware(false)
         .apply { if (exact) precision(Precision.EXACT) }
-        .memoryCachePolicy(CachePolicy.DISABLED).diskCachePolicy(CachePolicy.DISABLED).build()).image?.toBitmap()
+        .memoryCachePolicy(CachePolicy.DISABLED).diskCachePolicy(if (open) CachePolicy.ENABLED else CachePolicy.DISABLED).build()).image?.toBitmap()
 
 class Hub(private val context: Context, private val scope: CoroutineScope) {
     private val prefs = context.getSharedPreferences("dgallery", Context.MODE_PRIVATE)
@@ -211,6 +211,13 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         if (m.video || m.protected || m.expires > 0) emptyList()
         else if (server.people()?.looked?.contains(m.server) == true) try { server.spotted(m.server) } catch (_: ServerException) { emptyList() }
         else if (recognize) faces.spotted(m.key) else emptyList()
+    }
+
+    /** Il testo che si legge in questa foto. */
+    suspend fun words(m: Media): List<Word> = withContext(Dispatchers.Default) {
+        if (m.video || m.protected || m.expires > 0) emptyList()
+        else try { picture(context, m, 2048, open = true)?.let(::words).orEmpty() }
+        catch (e: java.util.concurrent.ExecutionException) { emptyList() }
     }
 
     /** Chi può essere: dove i gruppi li tiene l'altro, telefono o server, ci si capisce solo per nome. */
@@ -621,6 +628,16 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
         send.clipData = ClipData.newRawUri("", uris[0]).apply { uris.drop(1).forEach { addItem(ClipData.Item(it)) } }
         send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         runCatching { context.startActivity(Intent.createChooser(send, "Condividi").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { toast = "Condivisione non riuscita" }
+    }
+
+    fun share(text: String) {
+        val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text)
+        runCatching { context.startActivity(Intent.createChooser(send, "Condividi").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.onFailure { toast = "Condivisione non riuscita" }
+    }
+
+    fun copy(text: String) {
+        context.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("", text))
+        if (Build.VERSION.SDK_INT < 33) toast = "Testo copiato" // da Android 13 lo dice il sistema
     }
 
     /** Per condividere serve il file: quelli che stanno solo sul NAS si scaricano nella cache. */

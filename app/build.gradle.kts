@@ -83,4 +83,6 @@ dependencies {
     // Volti e animali, riconosciuti sul telefono coi modelli in assets/models.
     // Non aggiornare senza controllare: la 1.32.0 contiene una telemetria che parte da sola all'avvio dell'app.
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.23.0")
+    // Testo nelle foto, letto sul telefono: il modello sta nell'APK. Manderebbe a Google statistiche d'uso: vedi AndroidManifest.xml.
+    implementation("com.google.mlkit:text-recognition:16.0.1")
 }

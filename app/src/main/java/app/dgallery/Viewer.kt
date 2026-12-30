@@ -72,6 +72,14 @@ fun Viewer(h: Hub, state: ViewerState) {
     var wrong by remember(current.key) { mutableStateOf<Spotted?>(null) }
     LaunchedEffect(current.key, h.groups, h.assigned) { found = current.key to h.spotted(current) }
     val faces = found?.takeIf { it.first == current.key }?.second.orEmpty()
+    var read by remember { mutableStateOf<Pair<String, List<Word>>?>(null) }
+    var reading by remember(current.key) { mutableStateOf(false) }
+    var chosen by remember(current.key) { mutableStateOf<IntRange?>(null) }
+    LaunchedEffect(current.key) {
+        kotlinx.coroutines.delay(400) // chi sfoglia in fretta non fa leggere ogni foto
+        read = current.key to h.words(current)
+    }
+    val words = read?.takeIf { it.first == current.key }?.second.orEmpty()
     var drag by remember { mutableFloatStateOf(0f) }
     val y by animateFloatAsState(drag, if (drag == 0f) spring(.74f) else snap(), label = "Trascina")
     val scope = rememberCoroutineScope()
@@ -149,7 +157,8 @@ fun Viewer(h: Hub, state: ViewerState) {
                 if (item.video && active && !editing && !pager.isScrollInProgress) {
                     Movie(item, h.server.headers(item.uri), chrome) { chrome = !chrome }
                 } else {
-                    Photo(item, active, { chrome = !chrome }, { drag = it }, close, if (framed && active && drag == 0f) faces else emptyList()) { wrong = it }
+                    Photo(item, active, { chrome = !chrome }, { drag = it }, close, if (framed && active && drag == 0f) faces else emptyList(), { wrong = it },
+                        if (reading && active && drag == 0f) words else emptyList(), chosen) { chosen = it; chrome = true }
                 }
             }
         }
@@ -165,7 +174,13 @@ fun Viewer(h: Hub, state: ViewerState) {
                         Text("${index + 1} di ${state.items.size}", color = DF.Muted, style = type.labelSmall)
                     }
                 }
-                if (faces.isNotEmpty()) Tool(Icons.Rounded.Face, if (framed) "Nascondi i volti" else "Volti", if (framed) DF.Primary else DF.Text) { framed = !framed }
+                if (faces.isNotEmpty()) Tool(Icons.Rounded.Face, if (framed) "Nascondi i volti" else "Volti", if (framed) DF.Primary else DF.Text) { framed = !framed; reading = false }
+                if (words.isNotEmpty()) Tool(Icons.Rounded.TextFields, if (reading) "Nascondi il testo" else "Testo", if (reading) DF.Primary else DF.Text) {
+                    reading = !reading
+                    framed = false
+                    chosen = null
+                    if (reading) h.toast = "Tocca una parola o trascina sul testo"
+                }
                 Tool(Icons.Rounded.Info, "Dettagli") { details = true }
             }
         }
@@ -173,7 +188,7 @@ fun Viewer(h: Hub, state: ViewerState) {
             enter = fadeIn() + slideInVertically { it / 2 }, exit = fadeOut() + slideOutVertically { it / 2 }) {
             Column(Modifier.fillMaxWidth(),
                 horizontalAlignment = Alignment.CenterHorizontally) {
-                if (!compact && !current.video && state.items.size > 1) {
+                if (!compact && !current.video && !reading && state.items.size > 1) {
                     Row(Modifier.padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         val count = if (large) 11 else 7
                         val first = (index - count / 2).coerceIn(0, (state.items.size - count).coerceAtLeast(0))
@@ -190,6 +205,12 @@ fun Viewer(h: Hub, state: ViewerState) {
                 Row(Modifier.padding(horizontal = 20.dp).padding(bottom = 12.dp).widthIn(max = 420.dp).fillMaxWidth().height(68.dp)
                     .clip(shape).background(Brush.verticalGradient(listOf(DF.SurfaceHigh, DF.BgElevated))).border(1.dp, DF.Line, shape)
                     .padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (reading) {
+                        val all = chosen == null
+                        Action(Icons.Rounded.ContentCopy, if (all) "Copia tutto" else "Copia", Modifier.weight(1f)) { h.copy(words.text(chosen)) }
+                        Action(Icons.Rounded.Share, if (all) "Condividi tutto" else "Condividi", Modifier.weight(1f)) { h.share(words.text(chosen)) }
+                        return@Row
+                    }
                     if (current.expires > 0) {
                         TrashActions(h) { listOf(current) }
                         return@Row
@@ -297,7 +318,8 @@ private fun Frames(faces: List<Spotted>, real: Size, zoom: Float, pick: (Spotted
 }
 
 @Composable
-internal fun Photo(m: Media, active: Boolean, toggle: () -> Unit, pull: (Float) -> Unit, close: () -> Unit, faces: List<Spotted> = emptyList(), pick: (Spotted) -> Unit = {}) {
+internal fun Photo(m: Media, active: Boolean, toggle: () -> Unit, pull: (Float) -> Unit, close: () -> Unit, faces: List<Spotted> = emptyList(), pick: (Spotted) -> Unit = {},
+    words: List<Word> = emptyList(), chosen: IntRange? = null, choose: (IntRange?) -> Unit = {}) {
     var zoom by remember(active) { mutableFloatStateOf(1f) }
     var pan by remember(active) { mutableStateOf(Offset.Zero) }
     var touching by remember { mutableStateOf(false) }
@@ -330,6 +352,7 @@ internal fun Photo(m: Media, active: Boolean, toggle: () -> Unit, pull: (Float) 
             var pinch = false
             do {
                 val event = awaitPointerEvent()
+                if (event.changes.any { it.isConsumed }) continue // sta scegliendo del testo
                 val delta = event.calculatePan()
                 moving += delta
                 if (event.changes.size > 1) pinch = true
@@ -365,6 +388,7 @@ internal fun Photo(m: Media, active: Boolean, toggle: () -> Unit, pull: (Float) 
         }
         AsyncImage(model, m.name, moved, contentScale = ContentScale.Fit, onSuccess = { it.painter.intrinsicSize.let { size -> if (size.isSpecified) real = size } }, onError = { if (m.remote && missing < 2) missing = if (large) 1 else 2 })
         androidx.compose.animation.AnimatedVisibility(faces.isNotEmpty(), moved, enter = fadeIn(), exit = fadeOut()) { Frames(faces, real, scale, pick) }
+        androidx.compose.animation.AnimatedVisibility(words.isNotEmpty(), moved, enter = fadeIn(), exit = fadeOut()) { if (words.isNotEmpty()) Words(words, real, scale, chosen, choose) }
     }
 }
 
