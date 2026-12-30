@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "heic-decode": "^2.1.0",
+    "onnxruntime-web": "^1.23.2",
     "sharp": "^0.35.6"
   },
   "devDependencies": {

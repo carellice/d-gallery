@@ -493,6 +493,24 @@ export function download(list: Item[]) {
   }, n * 400)) // one at a time, or the browser keeps only the last
 }
 
+export async function copy(text: string) {
+  try {
+    if (navigator.clipboard) await navigator.clipboard.writeText(text)
+    else {
+      // Without HTTPS the browser only has the old way.
+      const area = document.createElement('textarea')
+      area.value = text
+      area.style.cssText = 'position: fixed; opacity: 0; user-select: text; -webkit-user-select: text'
+      document.body.append(area)
+      area.select()
+      const done = document.execCommand('copy')
+      area.remove()
+      if (!done) throw new Error()
+    }
+    toast('Testo copiato')
+  } catch { toast('Copia non riuscita') }
+}
+
 let ready: { key: string; files: File[] } | null = null
 
 /** The system share sheet with the original files; where it doesn't exist, a download. */

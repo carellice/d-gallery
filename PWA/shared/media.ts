@@ -67,6 +67,34 @@ export type Faces = {
 /** GET /api/media/<id>/faces: one of the faces in a photo. The name is "" until somebody gives one. */
 export type PhotoFace = { subject: number; animal: boolean; name: string; box: Box }
 
+/** GET /api/media/<id>/text: a word read in a photo, and what follows it, a space or a new line. */
+export type Word = {
+  text: string
+  after: string
+  /** Clockwise from the top left as it is read, from 0 to 1 of the upright photo: a word may be tilted. */
+  corners: [number, number][]
+}
+
+/** The words of [range], both ends included, or all of them. */
+export const textOf = (words: Word[], range?: [number, number] | null) =>
+  (range ? words.slice(range[0], range[1] + 1) : words).map((w) => w.text + w.after).join('').trim()
+
+/** The word nearest to a point of the photo, drawn [w] by [h] pixels, and how far it is: 0 is inside. Same rule in Words.kt. */
+export function nearestWord(words: Word[], x: number, y: number, w: number, h: number): { word: number; far: number } {
+  let best = { word: 0, far: Infinity }
+  words.forEach(({ corners }, word) => {
+    const [a, b, , d] = corners.map(([cx, cy]) => [cx * w, cy * h])
+    const beyond = (to: number[]) => {
+      const side = [to[0] - a[0], to[1] - a[1]]
+      const length = Math.hypot(side[0], side[1]) || 1e-3
+      return Math.max(0, Math.abs(((x - a[0]) * side[0] + (y - a[1]) * side[1]) / length - length / 2) - length / 2)
+    }
+    const far = Math.hypot(beyond(b), beyond(d))
+    if (far < best.far) best = { word, far }
+  })
+  return best
+}
+
 /** Days in the trash before the server deletes the file, like Android's own trash. */
 export const TRASH_DAYS = 30
 

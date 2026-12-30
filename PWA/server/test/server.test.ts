@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { after, before, test } from 'node:test'
 import sharp from 'sharp'
-import { bytes, dayLabel, daysLeft, duration, similar, type Faces, type Item, type PhotoFace, type State } from '../../shared/media.ts'
+import { bytes, dayLabel, daysLeft, duration, nearestWord, similar, textOf, type Faces, type Item, type PhotoFace, type State, type Word } from '../../shared/media.ts'
 import { placeAt } from '../src/places.ts'
 
 const PORT = 18098
@@ -383,6 +383,30 @@ test('persone e animali: gruppi, nomi e ritratti uguali per tutti i dispositivi'
   assert.deepEqual((await list()).subjects.length, 2)
   await post(c, '/api/faces/clear', {})
   assert.deepEqual((await list('?phone')).looked, [])
+})
+
+test('testo nelle foto: dritto, di traverso, capovolto, e niente dove non ce n’è', async () => {
+  const c = await join_('testo')
+  const sign = await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="900"><rect width="1400" height="900" fill="#fff"/>
+    <g font-family="Arial, sans-serif" font-size="90"><text x="150" y="250">Farmacia Città</text><text x="150" y="420">Totale</text><text x="950" y="420">13,30</text></g></svg>`)).png().toBuffer()
+  const read = async (body: Buffer, name: string) => {
+    const { id } = (await upload(c, body, { hash: sha(body), name })).body
+    const r = await get(c, `/api/media/${id}/text`)
+    assert.equal(r.headers.get('cache-control'), 'no-store')
+    return await r.json() as Word[]
+  }
+  for (const turn of [0, 90, 180]) {
+    const words = await read(await sharp(sign).rotate(turn).png().toBuffer(), `${turn}.png`)
+    assert.equal(textOf(words), 'Farmacia Città\nTotale 13,30', `ruotata di ${turn}`)
+    assert.equal(textOf(words, [1, 2]), 'Città\nTotale')
+    // The middle of "Totale", turned with the sheet.
+    const [x, y] = turn === 0 ? [280, 390] : turn === 90 ? [900 - 390, 280] : [1400 - 280, 900 - 390]
+    const [w, h] = turn === 90 ? [900, 1400] : [1400, 900]
+    assert.deepEqual(nearestWord(words, x, y, w, h), { word: 2, far: 0 })
+  }
+  assert.deepEqual(await read(await photo('#357', 40, 30), 'vuota.jpg'), [])
+  assert.equal((await get(c, '/api/media/999/text')).status, 404)
+  assert.equal((await get({ cookie: '' }, '/api/media/1/text')).status, 401)
 })
 
 test('volti di una foto: si vede chi è stato trovato e si corregge chi è', async () => {

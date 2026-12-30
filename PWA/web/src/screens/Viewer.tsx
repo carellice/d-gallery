@@ -1,13 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react'
 import { animate, AnimatePresence, motion, useMotionValue, useTransform, type MotionValue } from 'framer-motion'
-import { bytes, dayLabel, duration, type Item, type PhotoFace } from '../../../shared/media.ts'
+import { bytes, dayLabel, duration, type Item, type PhotoFace, type Word } from '../../../shared/media.ts'
 import { api } from '../lib/api.ts'
-import { albumOf, back, download, favorite, fileUrl, getStore, previewUrl, set, share, thumbUrl, trash, useStore } from '../lib/store.ts'
+import { albumOf, back, copy, download, favorite, fileUrl, getStore, previewUrl, set, share, thumbUrl, trash, useStore } from '../lib/store.ts'
 import { Action, Bouncy, danger, gold, Gap, Icon, Sheet, Tool, type IconName } from '../components/ui.tsx'
 import { enterDefault, spring, tween } from '../components/motion.ts'
 import { Frames } from './Faces.tsx'
 import { TrashActions } from './Library.tsx'
 import { ProtectedActions } from './Protected.tsx'
+import { usePick, useText, Words, type Pick } from './Words.tsx'
 
 const SPACING = 10
 const SLOP = 8
@@ -28,6 +29,7 @@ export function Viewer() {
   const [details, setDetails] = useState(false)
   const [framed, setFramed] = useState(false)
   const faces = useFaces(item)
+  const text = useText(item)
   const [size, setSize] = useState({ w: innerWidth, h: innerHeight })
   /** Which photo is on screen, with decimals while the finger moves. */
   const position = useMotionValue(index)
@@ -114,7 +116,8 @@ export function Viewer() {
   }) // go() reads the store: always the last one
 
   const zoom = useZoom(item, size)
-  const gestures = useGestures({ root, size, position, pull, go, zoom, setPulling, count: items.length, enabled: settled, video: item.video, toggle: () => setChrome((c) => !c) })
+  const pick = usePick(text, item, size, zoom, () => setChrome(true))
+  const gestures = useGestures({ root, size, position, pull, go, zoom, pick, setPulling, count: items.length, enabled: settled, video: item.video, toggle: () => setChrome((c) => !c) })
   const tools = chrome && !pulling && !closing && settled
   const near = [index - 1, index, index + 1].filter((i) => i >= 0 && i < items.length)
   const strip = size.w > 640 ? 11 : 7
@@ -134,7 +137,8 @@ export function Viewer() {
           <Slide key={items[i].id} at={i} position={position} width={size.w}>
             {items[i].video
               ? <Movie item={items[i]} active={i === index && settled && !pulling} chrome={tools} />
-              : <Photo item={items[i]} zoom={i === index ? zoom : null} faces={i === index && framed && settled && !pulling ? faces : []} size={size} />}
+              : <Photo item={items[i]} zoom={i === index ? zoom : null} faces={i === index && framed && settled && !pulling ? faces : []}
+                words={i === index && settled && !pulling ? text.words : null} chosen={text.chosen} size={size} />}
           </Slide>
         ))}
       </div>
@@ -150,7 +154,12 @@ export function Viewer() {
                   <div className="t-label-s" style={{ color: 'var(--muted)' }}>{index + 1} di {items.length}</div>
                 </div>
               </div>
-              {faces.length > 0 && <div style={{ pointerEvents: 'auto' }}><Tool icon="face" label={framed ? 'Nascondi i volti' : 'Volti'} color={framed ? gold : undefined} onClick={() => setFramed(!framed)} /></div>}
+              {faces.length > 0 && <div style={{ pointerEvents: 'auto' }}><Tool icon="face" label={framed ? 'Nascondi i volti' : 'Volti'} color={framed ? gold : undefined} onClick={() => { setFramed(!framed); if (text.words) void text.toggle() }} /></div>}
+              {!item.video && item.id > 0 && !item.trashedAt && (
+                <motion.div style={{ pointerEvents: 'auto' }} animate={{ opacity: text.busy ? [1, 0.35, 1] : 1 }} transition={text.busy ? { duration: 1.2, repeat: Infinity } : enterDefault}>
+                  <Tool icon="text_fields" label={text.words ? 'Nascondi il testo' : 'Testo'} color={text.words || text.busy ? gold : undefined} onClick={() => { setFramed(false); void text.toggle() }} />
+                </motion.div>
+              )}
               <div style={{ pointerEvents: 'auto' }}><Tool icon="info" label="Dettagli" onClick={() => setDetails(true)} /></div>
             </motion.div>
           )}
@@ -164,7 +173,7 @@ export function Viewer() {
           {tools && (
             <motion.div key="bottom" className="column" initial={{ opacity: 0, y: 40 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0, y: 40 }} transition={enterDefault}
               style={{ position: 'absolute', bottom: 'env(safe-area-inset-bottom)', left: 0, right: 0, alignItems: 'center', pointerEvents: 'none' }}>
-              {size.h >= 500 && !item.video && items.length > 1 && (
+              {size.h >= 500 && !item.video && !text.words && items.length > 1 && (
                 <div className="row" style={{ gap: 4, margin: '10px 0', pointerEvents: 'auto' }}>
                   {items.slice(first, first + strip).map((m, n) => (
                     <Bouncy key={m.id} onClick={() => go(first + n)} label={m.name}
@@ -176,7 +185,12 @@ export function Viewer() {
               )}
               <div style={{ width: '100%', padding: '0 20px 12px', maxWidth: 460, pointerEvents: 'auto' }}>
                 <div className="bar row" style={{ height: 68, padding: 6 }}>
-                  {item.id < 0 ? <><Action icon="download" label="Scarica" onClick={() => download([item])} /><ProtectedActions items={() => [item]} /></> : item.trashedAt ? <TrashActions items={() => [item]} /> : (
+                  {text.words ? (
+                    <>
+                      <Action icon="content_copy" label={text.chosen ? 'Copia' : 'Copia tutto'} onClick={() => void copy(text.picked)} />
+                      {'share' in navigator && <Action icon="share" label={text.chosen ? 'Condividi' : 'Condividi tutto'} onClick={() => void navigator.share({ text: text.picked }).catch(() => { /* closed without choosing */ })} />}
+                    </>
+                  ) : item.id < 0 ? <><Action icon="download" label="Scarica" onClick={() => download([item])} /><ProtectedActions items={() => [item]} /></> : item.trashedAt ? <TrashActions items={() => [item]} /> : (
                     <>
                       <Action icon="share" label="Condividi" onClick={() => void share([item])} />
                       <Action icon="download" label="Scarica" onClick={() => download([item])} />
@@ -256,11 +270,11 @@ function useZoom(item: Item, size: { w: number; h: number }): Zoom {
   }
 }
 
-function useGestures({ root, size, position, pull, go, zoom, setPulling, count, enabled, video, toggle }: {
+function useGestures({ root, size, position, pull, go, zoom, pick, setPulling, count, enabled, video, toggle }: {
   root: RefObject<HTMLDivElement>; size: { w: number; h: number }; position: MotionValue<number>; pull: MotionValue<number>; go: (i: number, velocity?: number) => void
-  zoom: Zoom; setPulling: (on: boolean) => void; count: number; enabled: boolean; video: boolean; toggle: () => void
+  zoom: Zoom; pick: Pick; setPulling: (on: boolean) => void; count: number; enabled: boolean; video: boolean; toggle: () => void
 }) {
-  const g = useRef({ points: new Map<number, { x: number; y: number }>(), mode: '' as '' | 'swipe' | 'pull' | 'zoom' | 'none', x: 0, y: 0, from: 0, pan: { x: 0, y: 0 }, track: [] as { x: number; t: number }[], tap: 0, tapAt: { x: 0, y: 0 }, timer: 0 }).current
+  const g = useRef({ points: new Map<number, { x: number; y: number }>(), mode: '' as '' | 'swipe' | 'pull' | 'zoom' | 'text' | 'none', x: 0, y: 0, from: 0, pan: { x: 0, y: 0 }, track: [] as { x: number; t: number }[], tap: 0, tapAt: { x: 0, y: 0 }, timer: 0 }).current
   useEffect(() => () => clearTimeout(g.timer), [g])
   // The wheel zooms towards the pointer.
   const latest = useRef(zoom)
@@ -305,6 +319,7 @@ function useGestures({ root, size, position, pull, go, zoom, setPulling, count, 
     } else if (mode === 'zoom') {
       if (zoom.scale.get() < 1.02) zoom.to(1, 0, 0, true)
     } else if (mode === '' && e.type === 'pointerup') {
+      if (pick?.clear()) return
       const x = e.clientX - size.w / 2
       const y = e.clientY - size.h / 2
       if (!video && e.timeStamp - g.tap < 280 && Math.hypot(x - g.tapAt.x, y - g.tapAt.y) < 40) {
@@ -326,13 +341,16 @@ function useGestures({ root, size, position, pull, go, zoom, setPulling, count, 
       e.currentTarget.setPointerCapture(e.pointerId)
       g.points.set(e.pointerId, { x: e.clientX, y: e.clientY })
       if (g.points.size === 1) {
-        g.mode = ''
+        g.mode = pick?.start(e.clientX, e.clientY) ? 'text' : ''
         g.x = e.clientX
         g.y = e.clientY
         position.stop()
         g.from = getStore().viewer!.index
         g.track = [{ x: e.clientX, t: e.timeStamp }]
-      } else if (g.mode !== 'pull' && g.mode !== 'swipe' && !video) g.mode = 'zoom'
+      } else if (g.mode !== 'pull' && g.mode !== 'swipe' && !video) {
+        if (g.mode === 'text') pick?.undo()
+        g.mode = 'zoom'
+      }
     },
     onPointerMove: (e: React.PointerEvent) => {
       const point = g.points.get(e.pointerId)
@@ -350,7 +368,8 @@ function useGestures({ root, size, position, pull, go, zoom, setPulling, count, 
           setPulling(true)
         } else g.mode = 'none'
       }
-      if (g.mode === 'zoom') {
+      if (g.mode === 'text') pick?.move(e.clientX, e.clientY)
+      else if (g.mode === 'zoom') {
         const old = zoom.scale.get()
         const s = clamp(old * (before.d && now.d ? now.d / before.d : 1), 1, 6)
         const ax = now.x - size.w / 2
@@ -370,7 +389,7 @@ function useGestures({ root, size, position, pull, go, zoom, setPulling, count, 
   }
 }
 
-function Photo({ item, zoom, faces, size }: { item: Item; zoom: Zoom | null; faces: PhotoFace[]; size: { w: number; h: number } }) {
+function Photo({ item, zoom, faces, words, chosen, size }: { item: Item; zoom: Zoom | null; faces: PhotoFace[]; words: Word[] | null; chosen: [number, number] | null; size: { w: number; h: number } }) {
   const [state, setState] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [thumb, setThumb] = useState(true)
   const large = zoom?.close ?? false
@@ -385,6 +404,7 @@ function Photo({ item, zoom, faces, size }: { item: Item; zoom: Zoom | null; fac
       {wide && item.mime !== 'image/gif' && <img src={previewUrl(item, true)} alt="" draggable={false} />}
       {state === 'failed' && !thumb && <Broken item={item} />}
       <AnimatePresence>{faces.length > 0 && <Frames item={item} faces={faces} size={size} scale={zoom?.scale ?? one} />}</AnimatePresence>
+      <AnimatePresence>{words && <Words item={item} words={words} chosen={chosen} size={size} />}</AnimatePresence>
     </motion.div>
   )
 }

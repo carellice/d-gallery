@@ -7,7 +7,7 @@ import type { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
 import sharp, { type Sharp } from 'sharp'
-import { looksLikeScreenshot, TRASH_DAYS, type Box, type Item } from '../../shared/media.ts'
+import { looksLikeScreenshot, TRASH_DAYS, type Box, type Item, type Word } from '../../shared/media.ts'
 import * as data from './db.ts'
 import * as faces from './faces.ts'
 import { lookAt } from './look.ts'
@@ -237,6 +237,17 @@ export async function preview(row: data.Row, side: number): Promise<Buffer | nul
   const file = fileOf(row)
   if (!file) return null
   return view(file, shapeOf(row), side).catch(() => null)
+}
+
+/** The words written in a photo, null when it can't be drawn. Nothing is kept: what goes to the protected section leaves no text behind. */
+export async function text(row: data.Row): Promise<Word[] | null> {
+  const photo = await preview(row, 2048)
+  if (!photo) return null
+  return heavy(async () => {
+    const job = run(process.execPath, [join(import.meta.dirname, 'text.ts')], { maxBuffer: 64 * 1024 * 1024, timeout: 180_000 })
+    job.child.stdin!.on('error', () => { /* it ended before reading everything: the reason is in its own error */ }).end(photo)
+    return JSON.parse((await job).stdout) as Word[]
+  })
 }
 
 /** The face of a person or an animal, cut out of [row]. */

@@ -66,6 +66,9 @@ Il server rilegge la cartella all'avvio e ogni ora; per farlo subito, Opzioni �
   per tutti i dispositivi. Dal browser si vedono in Album, tutti insieme con *Vedi tutti*, e si possono rinominare, anche
   con il nome di un contatto del telefono se il browser lo permette (Chrome su Android). In una foto aperta il tasto
   *Volti* mostra chi è stato trovato e dove: toccando un volto si corregge di chi è. Serve l'app 4.2.0 o successiva.
+- **Testo**, su una foto aperta, evidenzia le parole che contiene: toccane una o trascina, poi *Copia* o *Condividi*. Senza scelta si
+  prende tutto. Legge l'alfabeto latino, anche in foto storte o capovolte. Lo fa il server, con [PaddleOCR](https://github.com/PaddlePaddle/PaddleOCR):
+  nessuna foto esce da casa e il testo non viene conservato. Non vale per i video, il cestino e la sezione protetta.
 - **Luoghi**, in Album, raggruppa foto e video per il posto in cui sono stati fatti. Il nome viene da un elenco sul
   server ([GeoNames](https://www.geonames.org), CC BY 4.0): nessuna posizione esce da casa.
 - **Pulizia**, in Album, mette insieme le foto quasi uguali e propone la migliore da tenere. Le altre vanno nel cestino
@@ -114,7 +117,8 @@ La copia riguarda account e libreria, **non** foto e video.
 
 - L'editor (ritaglio, rotazione, taglio dei video) c'è solo nell'app Android.
 - La ricerca di volti e animali la fa solo l'app Android; la PWA mostra ciò che ha trovato.
-- Il testo nelle foto lo riconosce solo l'app Android.
+- Il testo nelle foto lo legge il server, non il telefono: serve qualche secondo, e si cerca solo quando tocchi *Testo*. Nell'app
+  Android il tasto compare da solo dove c'è qualcosa da leggere.
 - Il backup automatico lo fa solo l'app Android: un browser non può leggere le foto del telefono da solo.
 - Senza rete la PWA mostra la libreria e le immagini già viste, mai quelle protette.
 - Dentro la sezione protetta l'app Android blocca le schermate; un browser non può farlo.

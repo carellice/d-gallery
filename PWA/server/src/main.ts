@@ -297,6 +297,14 @@ route('GET', '/api/media/:id/preview', async (_req, res, [id], url) => {
   res.end(body)
 })
 
+/** What is written in a photo, read now: it takes seconds. */
+route('GET', '/api/media/:id/text', async (_req, res, [id]) => {
+  const row = rowOf(id)
+  const words = row.video ? null : await media.text(row)
+  if (!words) throw new HttpError(404, 'Questa foto non si può leggere')
+  json(res, 200, words)
+})
+
 /** The original, byte by byte. */
 route('GET', '/api/media/:id/file', (req, res, [id], url) => {
   const row = rowOf(id)

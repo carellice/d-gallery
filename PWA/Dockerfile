@@ -14,7 +14,7 @@ RUN apk add --no-cache openssl tini ffmpeg
 WORKDIR /app
 COPY server/package.json server/package-lock.json ./server/
 # The image library must load on this processor: better to fail the build than the first photo.
-RUN cd server && npm ci --omit=dev --no-audit --no-fund && node -e "require('sharp')"
+RUN cd server && npm ci --omit=dev --no-audit --no-fund && node -e "require('sharp')" && find node_modules/onnxruntime-web -name '*.map' -delete
 COPY shared ./shared
 COPY server/src ./server/src
 COPY --from=web /src/server/public ./server/public
