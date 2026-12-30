@@ -39,6 +39,8 @@ class GalleryTest {
         assertEquals(listOf(video), timeline(list, null, "viAGGi", 2).list)
         assertEquals(listOf(old), timeline(list, setOf("i2"), "gennaio", 1).list)
         assertTrue(timeline(list, null, "mare", 1).sections.isEmpty())
+        val receipt = photo.copy(key = "i4", text = "PANIFICIO ROSSI Totale 13,30")
+        assertEquals("Anche ciò che c'è scritto", listOf(receipt), timeline(list + receipt, null, " rossi totale", 0).list)
         assertEquals("1:11", MediaStoreRepo.duration(video.duration))
     }
 

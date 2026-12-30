@@ -26,7 +26,7 @@ CREATE TABLE IF NOT EXISTS media (
   favorite INTEGER NOT NULL DEFAULT 0, trashedAt INTEGER NOT NULL DEFAULT 0,
   state TEXT NOT NULL DEFAULT 'ok', rev INTEGER NOT NULL,
   read INTEGER NOT NULL DEFAULT 0, screenshot INTEGER NOT NULL DEFAULT 0, place TEXT NOT NULL DEFAULT '',
-  look TEXT NOT NULL DEFAULT '', quality REAL NOT NULL DEFAULT 0);
+  look TEXT NOT NULL DEFAULT '', quality REAL NOT NULL DEFAULT 0, text TEXT);
 CREATE INDEX IF NOT EXISTS index_media_hash ON media (hash);
 CREATE INDEX IF NOT EXISTS index_media_rev ON media (rev);
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL);
@@ -49,6 +49,8 @@ export type Row = {
   state: 'ok' | 'missing' | 'erased' | 'protected'; rev: number
   /** Which version of media.read() has looked inside the file: 0 is none. */
   read: number; screenshot: number; place: string; look: string; quality: number
+  /** What is written in the photo; null until somebody has read it. */
+  text: string | null
 }
 
 // --- accounts: every account has its own database, picked per request -------------------------
@@ -77,6 +79,8 @@ function open(owner: Owner): UserData {
   for (const [name, type] of missing) db.exec(`ALTER TABLE media ADD COLUMN ${name} ${type}`)
   // Every file is read again to fill the new fields, and the clients, with another epoch, download everything again.
   if (missing.length) db.exec("UPDATE media SET read = 0; DELETE FROM meta WHERE key = 'epoch'")
+  // Added after 1.6.0: it fills up little by little, and every text reaches the clients as a change of its photo.
+  if (!columns.has('text')) db.exec('ALTER TABLE media ADD COLUMN text TEXT')
   // Added after 1.2.1: the faces found before stay without it.
   if (!db.prepare("SELECT 1 FROM pragma_table_info('face') WHERE name = 'vector'").get()) db.exec('ALTER TABLE face ADD COLUMN vector BLOB')
   db.prepare("INSERT OR IGNORE INTO meta (key, value) VALUES ('epoch', ?)").run(randomBytes(6).toString('hex'))
@@ -134,6 +138,8 @@ export const byId = (id: number): Row | undefined => all('SELECT * FROM media WH
 export const byPath = (path: string): Row | undefined => all('SELECT * FROM media WHERE path = ?', path)[0]
 /** Files that this version of the server has not looked inside yet, newest first. */
 export const unread = (version: number) => all("SELECT * FROM media WHERE state = 'ok' AND read < ? ORDER BY date DESC", version)
+/** Photos whose text nobody has read yet, newest first. */
+export const unwritten = () => all("SELECT * FROM media WHERE state = 'ok' AND video = 0 AND trashedAt = 0 AND text IS NULL ORDER BY date DESC")
 export const byHash = (hash: string) => all('SELECT * FROM media WHERE hash = ? ORDER BY id', hash)
 
 export type Fields = Partial<Omit<Row, 'id' | 'rev'>>
@@ -150,7 +156,7 @@ export function update(ids: number[], fields: Fields, quiet = false) {
   transaction(() => { for (const id of ids) query.run(...keys.map((k) => fields[k] as string | number | null), rev, id) })
 }
 
-export function insert(fields: Omit<Row, 'id' | 'rev' | 'trashedAt' | 'state' | 'read' | 'screenshot' | 'place' | 'look' | 'quality'>): number {
+export function insert(fields: Omit<Row, 'id' | 'rev' | 'trashedAt' | 'state' | 'read' | 'screenshot' | 'place' | 'look' | 'quality' | 'text'>): number {
   const rev = ++user().rev
   const keys = [...Object.keys(fields), 'rev']
   return Number(user().db.prepare(`INSERT INTO media (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`)

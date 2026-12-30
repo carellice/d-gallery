@@ -271,7 +271,7 @@ internal fun timeline(source: List<Media>, favorites: Set<String>?, q: String, k
             date = MediaStoreRepo.dayLabel(m.date)
             if (q.isNotBlank()) month = MediaStoreRepo.monthLabel(m.date)
         }
-        if (q.isBlank() || m.name.matchesText(q) || m.bucket.matchesText(q) || m.place.matchesText(q) || month.matchesText(q) || date.matchesText(q)) list.add(m)
+        if (q.isBlank() || m.name.matchesText(q) || m.bucket.matchesText(q) || m.place.matchesText(q) || month.matchesText(q) || date.matchesText(q) || m.text.matchesText(q)) list.add(m)
     }
     if (start < list.size) sections.add(Section(date, start, list.size - start))
     return Page(list, sections)
@@ -279,12 +279,14 @@ internal fun timeline(source: List<Media>, favorites: Set<String>?, q: String, k
 
 @Composable
 fun Timeline(h: Hub, route: Route) {
-    val source = if (route.folder != null) h.folder(route.folder)?.items.orEmpty() else if (route.tab == 2) h.all else h.gallery
-    val favorites = h.favorites.takeIf { route.tab == 2 }
     val query = h.query
+    // Uno screenshot resta nella sua pagina, a meno che quello che si cerca non sia scritto lì dentro.
+    val everywhere = route.tab == 0 && route.folder == null && query.isNotBlank()
+    val source = if (route.folder != null) h.folder(route.folder)?.items.orEmpty() else if (route.tab == 2 || everywhere) h.all else h.gallery
+    val favorites = h.favorites.takeIf { route.tab == 2 }
     val kind = h.filter
     val content by produceState<Page?>(null, source, favorites, query, kind) {
-        value = withContext(Dispatchers.Default) { timeline(source, favorites, query, kind) }
+        value = withContext(Dispatchers.Default) { timeline(if (everywhere) source.filter { !it.screenshot || it.text.matchesText(query) } else source, favorites, query, kind) }
     }
     Column {
         Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 14.dp),

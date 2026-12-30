@@ -33,7 +33,7 @@ Dopo aver liberato il telefono, gli originali stanno solo sul disco del server: 
 - **Galleria** mostra gli scatti per giorno. Scegli Tutto, Foto o Video. Tocca la griglia o usa due dita per cambiare la dimensione delle miniature.
 - **Album** raccoglie il cestino, gli screenshot, i luoghi, la pulizia, la sezione protetta, i ricordi degli ultimi dodici mesi con foto, le persone, gli animali e le cartelle.
 - **Preferiti** raccoglie le foto e i video contrassegnati con il cuore.
-- **Cerca** filtra per nome del file, album, luogo o mese. Nella pagina Album cerca tra i nomi delle cartelle, delle persone e degli animali.
+- **Cerca** filtra per nome del file, album, luogo, mese o testo scritto nella foto. Dalla Galleria trova anche gli screenshot che contengono quel testo. Nella pagina Album cerca tra i nomi delle cartelle, delle persone e degli animali.
 
 Quando la griglia contiene più giorni e supera lo schermo, trascina la maniglia a destra. Durante lo scorrimento appare la data completa.
 
@@ -65,9 +65,11 @@ Se il NAS è collegato, gruppi e nomi stanno lì e sono uguali su tutti i tuoi d
 
 Apri una foto in cui c’è scritto qualcosa, come un cartello, uno scontrino o un foglio: in alto compare il tasto **Testo**. Toccalo e le parole si evidenziano sulla foto. Tocca una parola o trascina il dito fino a dove ti serve, poi scegli **Copia** o **Condividi**. Se non scegli niente, **Copia tutto** prende tutto il testo. Con due dita puoi ingrandire anche mentre scegli.
 
-La lettura avviene sul telefono, anche senza rete, e la foto non esce da lì. Riconosce l’alfabeto latino, anche se la foto è storta o di traverso. Non legge i video, le foto nel cestino e quelle nella sezione protetta. Il testo non entra nella ricerca.
+La lettura avviene sul telefono, anche senza rete, e la foto non esce da lì. Riconosce l’alfabeto latino, anche se la foto è storta o di traverso. Non legge i video, le foto nel cestino e quelle nella sezione protetta.
 
-Ci si riesce anche dal [browser](PWA/README.md#foto-e-video-sul-server), con il server 1.6.0 o successivo: lì la lettura la fa il tuo NAS.
+Il testo entra nella **ricerca**: scrivi “panificio” o “13,30” e trovi lo scontrino. Vale una parola o una frase come si legge nella foto, senza badare a maiuscole e a capo. Le foto si leggono in sottofondo, dalla più recente: quelle che stanno solo sul telefono le legge l’app mentre è aperta, le altre il NAS, con il server 1.7.0 o successivo. Con molte foto la prima volta può servire più di un giorno. Il testo resta sul telefono e sul tuo server. Quando elimini per sempre una foto o la metti nella sezione protetta, si cancella.
+
+Il tasto **Testo** c’è anche nel [browser](PWA/README.md#foto-e-video-sul-server), con il server 1.6.0 o successivo: lì la lettura la fa il tuo NAS.
 
 ## Sezione protetta
 

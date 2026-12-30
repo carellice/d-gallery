@@ -80,23 +80,24 @@ class Places(context: Context) {
 }
 
 /** Ciò che si è letto dentro un file del telefono, valido finché [size] e [modified] non cambiano. Null: non ancora guardato. */
-data class Fact(val size: Long, val modified: Long, val place: String?, val look: String?, val quality: Float) {
+data class Fact(val size: Long, val modified: Long, val place: String?, val look: String?, val quality: Float, val text: String?) {
     fun of(m: Media) = size == m.size && modified == m.modified
 }
 
 /** Le stesse cose che il server sa delle sue foto, per quelle che stanno solo sul telefono. */
-class Facts(context: Context, path: String? = File(context.noBackupFilesDir, "foto.db").path) : SQLiteOpenHelper(context, path, null, 1) {
+class Facts(context: Context, path: String? = File(context.noBackupFilesDir, "foto.db").path) : SQLiteOpenHelper(context, path, null, 2) {
     override fun onCreate(db: SQLiteDatabase) =
-        db.execSQL("CREATE TABLE fact(media TEXT PRIMARY KEY, size INTEGER NOT NULL, modified INTEGER NOT NULL, place TEXT, look TEXT, quality REAL NOT NULL DEFAULT 0)")
+        db.execSQL("CREATE TABLE fact(media TEXT PRIMARY KEY, size INTEGER NOT NULL, modified INTEGER NOT NULL, place TEXT, look TEXT, quality REAL NOT NULL DEFAULT 0, text TEXT)")
 
-    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) = db.execSQL("ALTER TABLE fact ADD COLUMN text TEXT")
 
-    fun all(): Map<String, Fact> = readableDatabase.rawQuery("SELECT media, size, modified, place, look, quality FROM fact", null).use { c ->
-        buildMap { while (c.moveToNext()) put(c.getString(0), Fact(c.getLong(1), c.getLong(2), c.getString(3), c.getString(4), c.getFloat(5))) }
+    fun all(): Map<String, Fact> = readableDatabase.rawQuery("SELECT media, size, modified, place, look, quality, text FROM fact", null).use { c ->
+        buildMap { while (c.moveToNext()) put(c.getString(0), Fact(c.getLong(1), c.getLong(2), c.getString(3), c.getString(4), c.getFloat(5), c.getString(6))) }
     }
 
     fun place(m: Media, place: String) = put(m, ContentValues().apply { put("place", place) })
     fun look(m: Media, look: String, quality: Float) = put(m, ContentValues().apply { put("look", look); put("quality", quality) })
+    fun text(m: Media, text: String) = put(m, ContentValues().apply { put("text", text) })
 
     fun forget(keys: Collection<String>) = keys.forEach { writableDatabase.delete("fact", "media = ?", arrayOf(it)) }
 

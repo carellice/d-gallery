@@ -307,7 +307,7 @@ export const add = (open: Open, ids: number[]) => inLine(async () => {
     const row = data.byId(id)
     const file = media.fileOf(row)
     if (!row || !file || row.trashedAt) continue
-    const { id: _id, hash, size: _size, ...about } = media.item(row)
+    const { id: _id, hash, size: _size, ...about } = media.item({ ...row, text: null }) // nobody searches in here
     if (!has(open, hash)) await keep(open, file, about, hash)
     await media.hide(hash)
   }
@@ -335,7 +335,7 @@ export async function receive(open: Open, body: Readable, u: { name: string; alb
         const { date, place, ...found } = await media.about(part, video)
         await keep(open, part, {
           name, album: media.safeName(u.album) || 'Caricamenti', video, mime, date: u.date ?? date ?? u.modified ?? Date.now(), place, ...found,
-          favorite: false, trashedAt: 0, screenshot: false, look: '', quality: 0,
+          favorite: false, trashedAt: 0, screenshot: false, look: '', quality: 0, text: '',
         }, hash)
       }
       await media.hide(hash)

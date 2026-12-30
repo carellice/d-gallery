@@ -56,6 +56,27 @@ class WordsTest {
         }
     }
 
+    /** Il testo letto resta finché il file non cambia. Chi arriva dalla 4.5.0 tiene i luoghi già trovati. */
+    @Test fun textIsKeptForTheSearch() {
+        val file = java.io.File(tools.targetContext.cacheDir, "vecchie-foto.db")
+        android.database.sqlite.SQLiteDatabase.deleteDatabase(file)
+        try {
+            android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+                db.execSQL("CREATE TABLE fact(media TEXT PRIMARY KEY, size INTEGER NOT NULL, modified INTEGER NOT NULL, place TEXT, look TEXT, quality REAL NOT NULL DEFAULT 0)")
+                db.execSQL("INSERT INTO fact VALUES('i1', 100, 5, 'Roma', 'aa', 1)")
+                db.version = 1
+            }
+            val photo = Media("i1", Uri.EMPTY, "Cartello", false, 0, "1", "Prova", 1000, 1000, 100, 0, "image/jpeg", modified = 5)
+            Facts(tools.targetContext, file.path).use { facts ->
+                assertEquals(Fact(100, 5, "Roma", "aa", 1f, null), facts.all()["i1"])
+                facts.text(photo, "Farmacia Città")
+                assertEquals(Fact(100, 5, "Roma", "aa", 1f, "Farmacia Città"), facts.all()["i1"])
+                facts.place(photo.copy(modified = 6), "")
+                assertNull(facts.all()["i1"]!!.text)
+            }
+        } finally { android.database.sqlite.SQLiteDatabase.deleteDatabase(file) }
+    }
+
     /** Il lettore del testo non ha modo di mandare statistiche. */
     @Test fun nothingLeavesThePhone() {
         val exit = ComponentName(tools.targetContext, "com.google.android.datatransport.runtime.backends.TransportBackendDiscovery")

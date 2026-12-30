@@ -60,12 +60,12 @@ class ServerTest {
     @Test fun libraryArrivesInPieces() {
         Store(ctx, null).use { store ->
             fun apply(json: String) = store.apply(JsonReader(json.reader())) { folder, free, _, _ -> assertEquals("/DATA/x" to 5L, folder to free) }
-            fun item(id: Int, name: String) = """{"id":$id,"hash":"h$id","name":"$name","video":false,"date":1721296419000,"album":"Mare","width":1,"height":2,"size":3,"duration":0,"mime":"image/jpeg","favorite":true,"trashedAt":0,"nuovo":[1,{}]}"""
+            fun item(id: Int, name: String) = """{"id":$id,"hash":"h$id","name":"$name","video":false,"date":1721296419000,"album":"Mare","width":1,"height":2,"size":3,"duration":0,"mime":"image/jpeg","favorite":true,"trashedAt":0,"text":"scritto in $name","nuovo":[1,{}]}"""
             val tail = ""","scanning":false,"folder":"/DATA/x","free":5}"""
             assertTrue(apply("""{"revision":"e-2","reset":true,"items":[${item(1, "a")},${item(2, "b")}],"gone":[]$tail"""))
             assertEquals(listOf("a", "b"), store.items().map { it.name })
             assertTrue(apply("""{"revision":"e-4","reset":false,"items":[${item(2, "c")}],"gone":[1]$tail"""))
-            assertEquals(listOf("c"), store.items().map { it.name })
+            assertEquals(listOf("c" to "scritto in c"), store.items().map { it.name to it.text })
             assertFalse(apply("""{"revision":"e-4","reset":false,"items":[],"gone":[]$tail"""))
             assertEquals("e-4", store.revision)
             // Una risposta interrotta non lascia la libreria a metà.
@@ -98,6 +98,16 @@ class ServerTest {
             }
             Store(ctx, file.path).use { store ->
                 assertEquals(listOf("a"), store.items().map { it.name })
+                assertNull(store.revision)
+            }
+            // Dalla 4.5.0 manca solo il testo.
+            android.database.sqlite.SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
+                db.execSQL("ALTER TABLE item RENAME COLUMN text TO vecchio")
+                db.execSQL("INSERT INTO meta VALUES('revision', 'e-3')")
+                db.version = 2
+            }
+            Store(ctx, file.path).use { store ->
+                assertEquals(listOf("a" to ""), store.items().map { it.name to it.text })
                 assertNull(store.revision)
             }
         } finally { android.database.sqlite.SQLiteDatabase.deleteDatabase(file) }
@@ -134,7 +144,13 @@ class ServerTest {
             val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, ContentValues().apply {
                 put("_display_name", name); put("mime_type", "image/jpeg"); put("relative_path", "DCIM/Camera")
             })!!
-            resolver.openOutputStream(uri)!!.use { out -> Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888).apply { eraseColor(color) }.compress(Bitmap.CompressFormat.JPEG, 90, out) }
+            resolver.openOutputStream(uri)!!.use { out -> Bitmap.createBitmap(600, 400, Bitmap.Config.ARGB_8888).apply {
+                eraseColor(color)
+                android.graphics.Canvas(this).apply {
+                    drawRect(50f, 100f, 550f, 300f, android.graphics.Paint().apply { this.color = android.graphics.Color.WHITE })
+                    drawText("Codice 4471", 90f, 225f, android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { textSize = 70f })
+                }
+            }.compress(Bitmap.CompressFormat.JPEG, 90, out) }
             return uri
         }
         val stamp = System.currentTimeMillis()
@@ -150,6 +166,11 @@ class ServerTest {
                 assertEquals(setOf(a.key, b.key), Backup.safe(ctx, listOf(a, b)).map { it.key }.toSet())
                 val merged = { Server.merge(mine(), emptyList(), server.store.links(), server.store.items(), server.config!!.url).first }
                 assertEquals("Sul telefono e sul NAS: una volta sola", 0, merged().count { it.remote && it.name.startsWith("prova-$stamp") })
+
+                // Cosa c'è scritto lo legge il server, un po' alla volta: poi si trova anche da qui.
+                kotlinx.coroutines.withTimeout(60_000) {
+                    while (merged().count { it.name.startsWith("prova-$stamp") && it.text == "Codice 4471" } < 2) { kotlinx.coroutines.delay(500); server.sync() }
+                }
 
                 // Chi si riconosce qui lo sanno tutti i dispositivi.
                 val face = Seen(false, "", floatArrayOf(.2f, .2f, .3f, .3f), FloatArray(128) { if (it == 3) 1f else 0f })

@@ -447,9 +447,15 @@ export function forgetFaces() {
 export type Section = { label: string; start: number; count: number }
 export type Page = { list: Item[]; sections: Section[] }
 
+/** The copy of the library in the browser may be older than these fields. */
+const contains = (s: string | undefined, query: string) => (s ?? '').toLowerCase().includes(query.trim().toLowerCase())
+
+/** Where the gallery searches: a screenshot stays in its own page, unless what is looked for is written in it. */
+export const searchable = (library: Item[], query: string) => library.filter((i) => !i.screenshot || contains(i.text, query))
+
 export function timeline(source: Item[], favorites: boolean, query: string, kind: number): Page {
-  const q = query.trim().toLowerCase()
-  const has = (s: string) => s.toLowerCase().includes(q)
+  const q = query.trim()
+  const has = (s: string | undefined) => contains(s, q)
   const list: Item[] = []
   const sections: Section[] = []
   let day = NaN
@@ -467,7 +473,7 @@ export function timeline(source: Item[], favorites: boolean, query: string, kind
       label = dayLabel(i.date)
       if (q) month = monthLabel(i.date)
     }
-    if (!q || has(i.name) || has(albumOf(i)) || has(i.place ?? '') || has(month) || has(label)) list.push(i)
+    if (!q || has(i.name) || has(albumOf(i)) || has(i.place) || has(month) || has(label) || has(i.text)) list.push(i)
   }
   close()
   return { list, sections }

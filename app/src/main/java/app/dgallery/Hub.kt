@@ -433,7 +433,7 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
                 val (items, bin) = withContext(Dispatchers.IO) {
                     val read = facts.all()
                     val found = MediaStoreRepo.load(context, allowedImages, allowedVideos)
-                        .map { m -> read[m.key]?.takeIf { it.of(m) }?.let { m.copy(place = it.place.orEmpty(), look = it.look.orEmpty(), quality = it.quality) } ?: m }
+                        .map { m -> read[m.key]?.takeIf { it.of(m) }?.let { m.copy(place = it.place.orEmpty(), look = it.look.orEmpty(), quality = it.quality, text = it.text.orEmpty()) } ?: m }
                     // Null: il cestino non si è letto, e non si può dire cosa manca.
                     val old = runCatching { MediaStoreRepo.trash(context, allowedImages, allowedVideos) }.getOrNull()
                     if (whole && old != null) moved(found + old)
@@ -497,7 +497,7 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
     private val facts by lazy { Facts(context) }
     private var lookJob: Job? = null
 
-    /** Guarda i file che stanno solo sul telefono: dove sono stati fatti e che aspetto hanno. Degli altri lo dice il server. */
+    /** Guarda i file che stanno solo sul telefono: dove sono stati fatti, che aspetto hanno e cosa c'è scritto. Degli altri lo dice il server. */
     private fun look() {
         if (lookJob?.isActive == true) return
         lookJob = scope.launch(Dispatchers.IO) {
@@ -522,10 +522,22 @@ class Hub(private val context: Context, private val scope: CoroutineScope) {
                 }
                 withContext(Dispatchers.Main) { reload() }
             }
+            val unwritten = all.filter { it.server == 0L && !it.video && known(it)?.text == null }
+            if (unwritten.isNotEmpty()) reader().use { reader ->
+                unwritten.chunked(200).forEach { part ->
+                    part.forEach { m ->
+                        ensureActive()
+                        val found = try { picture(context, m, 2048)?.let { words(it, reader) }.orEmpty() } catch (_: java.util.concurrent.ExecutionException) { emptyList() }
+                        // Andando a capo si può spezzare proprio ciò che si cercherà.
+                        facts.text(m, found.text().replace('\n', ' '))
+                    }
+                    withContext(Dispatchers.Main) { reload() }
+                }
+            }
         }
     }
 
-    /** Di ciò che è finito nella sezione protetta, o non c'è più sul NAS, qui non restano volti né luoghi. */
+    /** Di ciò che è finito nella sezione protetta, o non c'è più sul NAS, qui non restano volti, luoghi né testo. */
     private suspend fun forget() = withContext(Dispatchers.IO) {
         val covert = server.store.links().filterValues { it.state == Link.PROTECTED }.keys
         facts.forget(covert)

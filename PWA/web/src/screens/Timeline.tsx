@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 import { dayLabel, daysLeft, count, duration, type Item } from '../../../shared/media.ts'
-import { getStore, navigate, SCREENSHOTS, set, setColumns, thumbUrl, timeline, toggleSelect, TRASH, useStore, VAULT, type Page, type Route } from '../lib/store.ts'
+import { getStore, navigate, SCREENSHOTS, searchable, set, setColumns, thumbUrl, timeline, toggleSelect, TRASH, useStore, VAULT, type Page, type Route } from '../lib/store.ts'
 import { pickFiles } from '../lib/upload.ts'
 import { Appear, Chip, Gap, GoldButton, gold, Headline, Icon, Pill, Tool, type IconName } from '../components/ui.tsx'
 
@@ -15,7 +15,9 @@ export function Timeline({ route, source, bottom }: { route: Route; source: Item
   const query = useDeferredValue(useStore((s) => s.query))
   const filter = useStore((s) => s.filter)
   const selecting = useStore((s) => s.selection.size > 0)
-  const page = useMemo(() => timeline(source, route.tab === 2, query, filter), [source, route.tab, query, filter])
+  const library = useStore((s) => s.library)
+  const everywhere = route.tab === 0 && route.folder == null && query.trim() !== ''
+  const page = useMemo(() => timeline(everywhere ? searchable(library, query) : source, route.tab === 2, query, filter), [everywhere, library, source, route.tab, query, filter])
   return (
     <div className="fill column">
       <div className="row" style={{ padding: '0 14px 0 20px', gap: 8, opacity: selecting ? 0.4 : 1, pointerEvents: selecting ? 'none' : undefined }}>

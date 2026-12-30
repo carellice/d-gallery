@@ -153,7 +153,7 @@ private fun Header(h: Hub) {
                         singleLine = true, textStyle = type.bodyLarge.copy(color = DF.Text),
                         cursorBrush = SolidColor(DF.Primary), decorationBox = { field ->
                             Box(contentAlignment = Alignment.CenterStart) {
-                                if (h.query.isBlank()) Text(if (h.route == Route(1)) "Cerca album" else if (h.route.folder == PLACES) "Cerca luogo" else if (h.route.folder == PEOPLE) "Cerca per nome" else "Nome, album, luogo o mese",
+                                if (h.query.isBlank()) Text(if (h.route == Route(1)) "Cerca album" else if (h.route.folder == PLACES) "Cerca luogo" else if (h.route.folder == PEOPLE) "Cerca per nome" else "Testo, album, luogo o mese",
                                     color = DF.Muted, style = type.bodyLarge)
                                 field()
                             }

@@ -47,6 +47,15 @@ const settle = async (c: Client) => {
   for (const i of (await state(c)).items) await get(c, `/api/media/${i.id}/thumb`)
   for (let n = 0; n < 100 && (await state(c)).items.some((i) => !i.video && !i.look); n++) await new Promise((r) => setTimeout(r, 40))
 }
+/** Waits until the server has read what is written in a photo. */
+const written = async (c: Client, id: number) => {
+  for (let n = 0; n < 300; n++) {
+    const found = (await state(c)).items.find((i) => i.id === id)?.text
+    if (found) return found
+    await new Promise((r) => setTimeout(r, 100))
+  }
+  throw new Error(`Il testo della foto ${id} non arriva`)
+}
 /** On Windows a file that the server is still reading can't be moved or deleted. */
 async function free(work: () => void) {
   for (let i = 0; ; i++) {
@@ -57,6 +66,9 @@ async function free(work: () => void) {
 const sha = (b: Buffer) => createHash('sha256').update(b).digest('hex')
 const photo = (color: string, w = 1200, h = 800) => sharp({ create: { width: w, height: h, channels: 3, background: color } })
   .withExif({ IFD2: { DateTimeOriginal: '2024:05:12 14:30:00', OffsetTimeOriginal: '+02:00' } }).jpeg().toBuffer()
+/** A white sheet with a shop, and a price on the right. */
+const sheet = (shop: string) => sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="900"><rect width="1400" height="900" fill="#fff"/>
+  <g font-family="Arial, sans-serif" font-size="90"><text x="150" y="250">${shop}</text><text x="150" y="420">Totale</text><text x="950" y="420">13,30</text></g></svg>`)).png().toBuffer()
 const upload = (c: Client, body: Buffer, q: Record<string, string>) => post(c, `/api/upload?${new URLSearchParams(q)}`, body)
 
 test('testi', () => {
@@ -387,8 +399,7 @@ test('persone e animali: gruppi, nomi e ritratti uguali per tutti i dispositivi'
 
 test('testo nelle foto: dritto, di traverso, capovolto, e niente dove non ce n’è', async () => {
   const c = await join_('testo')
-  const sign = await sharp(Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="900"><rect width="1400" height="900" fill="#fff"/>
-    <g font-family="Arial, sans-serif" font-size="90"><text x="150" y="250">Farmacia Città</text><text x="150" y="420">Totale</text><text x="950" y="420">13,30</text></g></svg>`)).png().toBuffer()
+  const sign = await sheet('Farmacia Città')
   const read = async (body: Buffer, name: string) => {
     const { id } = (await upload(c, body, { hash: sha(body), name })).body
     const r = await get(c, `/api/media/${id}/text`)
@@ -407,6 +418,29 @@ test('testo nelle foto: dritto, di traverso, capovolto, e niente dove non ce n�
   assert.deepEqual(await read(await photo('#357', 40, 30), 'vuota.jpg'), [])
   assert.equal((await get(c, '/api/media/999/text')).status, 404)
   assert.equal((await get({ cookie: '' }, '/api/media/1/text')).status, 401)
+})
+
+test('ricerca nel testo: il server lo legge da solo, e lo rilegge se la foto cambia', async () => {
+  const c = await join_('cerca')
+  const [one, two, plain] = [await sheet('Farmacia Città'), await sheet('Panificio Rossi'), await photo('#468')]
+  const { id } = (await upload(c, one, { hash: sha(one), name: 'a.png', album: 'Fogli', date: '1700000000000' })).body
+  const none = (await upload(c, plain, { hash: sha(plain), name: 'b.jpg', date: '1700000001000' })).body.id
+  // On one line, so that what goes to a new line is found too.
+  assert.equal(await written(c, id), 'Farmacia Città Totale 13,30')
+  const now = await state(c)
+  assert.equal(now.items.find((i) => i.id === none)!.text, '')
+  await free(() => writeFileSync(join(media, 'cerca', 'Fogli', 'a.png'), two))
+  await post(c, '/api/scan', {})
+  assert.equal(await written(c, id), 'Panificio Rossi Totale 13,30')
+  const changed = await state(c, now.revision)
+  assert.deepEqual([changed.reset, changed.items.map((i) => i.id)], [false, [id]])
+  // Deleted for good: its text too.
+  await post(c, '/api/trash', { ids: [id] })
+  await post(c, '/api/erase', { ids: [id] })
+  const users = join(work, 'data', 'users')
+  const db = new DatabaseSync(join(users, readdirSync(users).sort((a, b) => Number(b) - Number(a))[0], 'dgallery.db'))
+  assert.deepEqual({ ...db.prepare('SELECT state, text FROM media WHERE id = ?').get(id) }, { state: 'erased', text: null })
+  db.close()
 })
 
 test('volti di una foto: si vede chi è stato trovato e si corregge chi è', async () => {
@@ -483,7 +517,8 @@ test('sezione protetta: senza PIN non si legge niente, né dal server né dal di
   }
   const items = async (who: Client) => { const r = await get(who, '/api/vault/items'); return { status: r.status, items: r.ok ? (await r.json() as { items: Item[] }).items : [] } }
   const root = join(media, 'segreto')
-  const one = await sharp({ create: { width: 640, height: 480, channels: 3, background: '#000', noise: { type: 'gaussian', mean: 128, sigma: 30 } } }).jpeg().toBuffer()
+  const one = await sharp({ create: { width: 640, height: 480, channels: 3, background: '#000', noise: { type: 'gaussian', mean: 128, sigma: 30 } } })
+    .composite([{ input: await sharp(await sheet('Codice 4471')).resize(480).toBuffer() }]).jpeg().toBuffer()
   const { id } = (await upload(c, one, { hash: sha(one), name: 'mare.jpg', album: 'Camera', date: '1700000000000', favorite: '1' })).body
   mkdirSync(join(root, 'Copie'))
   writeFileSync(join(root, 'Copie', 'copia.jpg'), one) // the same photo, twice
@@ -491,6 +526,8 @@ test('sezione protetta: senza PIN non si legge niente, né dal server né dal di
   await settle(c)
   const vector = Buffer.from(new Float32Array(128).fill(1).buffer).toString('base64')
   await post(c, '/api/faces', { photos: [{ id, faces: [{ animal: false, name: 'Ada', box: [0, 0, 1, 1], vector }] }] })
+  const secret_ = 'Codice 4471 Totale 13,30'
+  assert.equal(await written(c, id), secret_)
   const before = (await state(c)).items.find((i) => i.id === id)!
 
   assert.equal((await call(c, '/open', { pin: '271828' })).status, 404)
@@ -511,7 +548,7 @@ test('sezione protetta: senza PIN non si legge niente, né dal server né dal di
   assert.deepEqual((await (await get(c, '/api/faces')).json() as Faces).subjects, [])
   const files = readdirSync(work, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => join(f.parentPath, f.name))
   const jpeg = one.subarray(-900, -800)
-  assert.deepEqual(files.filter((f) => [jpeg, 'mare.jpg'].some((b) => readFileSync(f).includes(b))), [], 'né la foto né il nome sul disco')
+  assert.deepEqual(files.filter((f) => [jpeg, 'mare.jpg', secret_].some((b) => readFileSync(f).includes(b))), [], 'né la foto, né il nome, né il testo sul disco')
   // No phone sends it back, and nobody finds it by uploading it.
   assert.deepEqual((await post(c, '/api/check', { hashes: [sha(one)] })).body[sha(one)], { state: 'erased', protected: true })
   assert.equal((await upload(c, one, { hash: sha(one), name: 'mare.jpg' })).body.protected, true)
@@ -519,7 +556,7 @@ test('sezione protetta: senza PIN non si legge niente, né dal server né dal di
 
   const [kept] = (await items(c)).items
   const { look, quality, ...rest } = before
-  assert.deepEqual({ ...kept, look, quality }, { ...rest, id: kept.id, look, quality })
+  assert.deepEqual({ ...kept, look, quality }, { ...rest, id: kept.id, look, quality, text: '' })
   assert.ok(kept.id < 0)
   const at = (kind: string) => `/api/vault/${-kept.id}/${kind}`
   for (const kind of ['thumb', 'preview', 'file']) {
@@ -584,6 +621,7 @@ test('sezione protetta: senza PIN non si legge niente, né dal server né dal di
   assert.equal((await call(c, '/restore', { ids: [kept.id] })).status, 200)
   assert.deepEqual(readFileSync(join(root, 'Camera/mare.jpg')), one)
   await settle(c)
+  await written(c, (await state(c)).items[0].id)
   const [back] = (await state(c)).items
   assert.deepEqual({ ...back, id: 0 }, { ...before, id: 0 })
   assert.equal((await post(c, '/api/check', { hashes: [sha(one)] })).body[sha(one)].state, 'ok')
@@ -603,21 +641,30 @@ test('sezione protetta: senza PIN non si legge niente, né dal server né dal di
 
 test('una libreria di una versione precedente si aggiorna da sola', async () => {
   const c = await join_('vecchia')
-  const body = await photo('#777')
-  await upload(c, body, { hash: sha(body), name: 'Screenshot_1.jpg' })
+  const body = await sheet('Vecchia Bottega')
+  const { id: item } = (await upload(c, body, { hash: sha(body), name: 'Screenshot_1.png' })).body
   await settle(c)
+  await written(c, item)
   const before = await state(c)
   const users = join(work, 'data', 'users')
   const id = readdirSync(users).sort((a, b) => Number(b) - Number(a))[0]
-  await stop()
-  const db = new DatabaseSync(join(users, id, 'dgallery.db'))
-  for (const column of ['read', 'screenshot', 'place', 'look', 'quality']) db.exec(`ALTER TABLE media DROP COLUMN ${column}`)
-  db.close()
-  await start()
-  await settle(c)
+  const without = async (columns: string[]) => {
+    await stop()
+    const db = new DatabaseSync(join(users, id, 'dgallery.db'))
+    for (const column of columns) db.exec(`ALTER TABLE media DROP COLUMN ${column}`)
+    db.close()
+    await start()
+    await settle(c)
+    await written(c, item)
+  }
+  await without(['read', 'screenshot', 'place', 'look', 'quality', 'text'])
   const now = await state(c, before.revision)
   assert.equal(now.reset, true) // the phones and the browsers download the new fields
   assert.deepEqual(now.items, before.items)
+  // From 1.6.0 only the text is missing: it arrives as a change, without downloading everything again.
+  await without(['text'])
+  const after = await state(c, now.revision)
+  assert.deepEqual([after.reset, after.items], [false, before.items])
 })
 
 test('tutto resta dopo un riavvio', async () => {

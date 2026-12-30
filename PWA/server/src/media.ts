@@ -7,7 +7,7 @@ import type { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { promisify } from 'node:util'
 import sharp, { type Sharp } from 'sharp'
-import { looksLikeScreenshot, TRASH_DAYS, type Box, type Item, type Word } from '../../shared/media.ts'
+import { looksLikeScreenshot, TRASH_DAYS, textOf, type Box, type Item, type Word } from '../../shared/media.ts'
 import * as data from './db.ts'
 import * as faces from './faces.ts'
 import { lookAt } from './look.ts'
@@ -47,7 +47,7 @@ export function item(row: data.Row): Item {
     id: Number(row.id), hash: row.hash, name: basename(path), video: row.video === 1, date: row.date,
     album, width: row.width, height: row.height, size: row.size,
     duration: row.duration, mime: typeOf(path) ?? 'application/octet-stream', favorite: row.favorite === 1, trashedAt: row.trashedAt,
-    place: row.place, look: row.look, quality: row.quality, screenshot: row.video === 0 && (row.screenshot === 1 || looksLikeScreenshot(basename(path), album)),
+    place: row.place, look: row.look, quality: row.quality, text: row.text ?? '', screenshot: row.video === 0 && (row.screenshot === 1 || looksLikeScreenshot(basename(path), album)),
   }
 }
 
@@ -239,15 +239,16 @@ export async function preview(row: data.Row, side: number): Promise<Buffer | nul
   return view(file, shapeOf(row), side).catch(() => null)
 }
 
-/** The words written in a photo, null when it can't be drawn. Nothing is kept: what goes to the protected section leaves no text behind. */
-export async function text(row: data.Row): Promise<Word[] | null> {
+/** The words written in a photo, null when it can't be drawn. [calm]: nobody is waiting for them. */
+export async function text(row: data.Row, calm = false): Promise<Word[] | null> {
   const photo = await preview(row, 2048)
   if (!photo) return null
-  return heavy(async () => {
-    const job = run(process.execPath, [join(import.meta.dirname, 'text.ts')], { maxBuffer: 64 * 1024 * 1024, timeout: 180_000 })
+  const read = async () => {
+    const job = run(process.execPath, [join(import.meta.dirname, 'text.ts'), ...(calm ? ['calm'] : [])], { maxBuffer: 64 * 1024 * 1024, timeout: calm ? 900_000 : 180_000 })
     job.child.stdin!.on('error', () => { /* it ended before reading everything: the reason is in its own error */ }).end(photo)
     return JSON.parse((await job).stdout) as Word[]
-  })
+  }
+  return calm ? read() : heavy(read)
 }
 
 /** The face of a person or an animal, cut out of [row]. */
@@ -272,26 +273,62 @@ async function read(row: data.Row) {
   const inside: Partial<Facts & Exif> | null = await facts(file, row.video === 1).catch(() => null)
   const seen = row.video ? null : await heavy(async () => lookAt(await picture(file, false), row.width * row.height / 1e6)).catch(() => null)
   const now = data.byId(row.id)
-  if (now?.hash !== row.hash) return // it changed, or went away, while it was being read
+  if (now?.state !== 'ok' || now.hash !== row.hash) return // it changed, or went away, while it was being read
   const found = { screenshot: inside?.screenshot ? 1 : 0, place: inside?.spot ? placeAt(...inside.spot) : '', look: seen?.look ?? '', quality: seen?.quality ?? 0 }
   data.update([row.id], { ...found, read: READ }, (Object.keys(found) as (keyof typeof found)[]).every((k) => found[k] === now[k]))
 }
 
+let writing: Promise<unknown> = Promise.resolve()
+
+/** Keeps what is written in a photo, for the search: one photo at a time in the whole server. False when the reader failed. */
+function note(id: number): Promise<boolean> {
+  const job = writing.then(async () => {
+    const row = data.byId(id)
+    if (!row || row.video || row.trashedAt || row.text != null || !fileOf(row)) return true
+    const words = await text(row, true)
+    const now = data.byId(id)
+    // It changed, went away or was protected in the meantime: nothing of it stays here.
+    if (now?.state !== 'ok' || now.hash !== row.hash || !fileOf(now)) return true
+    // A line may break in the middle of what somebody looks for. A photo that can't be drawn has no text.
+    const found = textOf(words ?? []).replace(/\s+/g, ' ')
+    data.update([id], { text: found }, !found)
+    return true
+  }).catch((e: Error) => {
+    console.error(`Testo della foto ${id} non letto:`, e.message.split('\n')[0])
+    return false
+  })
+  writing = job
+  return job
+}
+
 const queues = new Map<number, Set<number>>()
 
-/** Reads new files, after an upload or a scan: one at a time for each account. */
+/** Reads new files, after an upload or a scan: one at a time for each account. The text takes seconds, and comes after everything else. */
 function warm(ids: number[]) {
   const user = data.currentUserId()
   const running = queues.get(user)
   const queue = running ?? new Set<number>()
   for (const id of ids) queue.add(id)
-  if (running || !queue.size) return
+  if (running) return
+  const unwritten = new Set(data.unwritten().map((r) => r.id))
+  if (!queue.size && !unwritten.size) return
   queues.set(user, queue)
-  void (async () => {
+  const look = async () => {
     for (const id of queue) { // it also reaches the ids added in the meantime
       queue.delete(id)
       const row = data.byId(id)
       if (row && row.read < READ) await read(row)
+      unwritten.add(id)
+    }
+  }
+  void (async () => {
+    await look()
+    let failed = 0
+    for (const id of unwritten) {
+      unwritten.delete(id) // it may come back, if the photo changes
+      // Three in a row: it is the reader that doesn't work. The next scan tries again.
+      if (failed < 3) failed = await note(id) ? 0 : failed + 1
+      await look() // what has just arrived has no thumbnail yet
     }
   })().catch(() => null).finally(() => queues.delete(user)) // the account may be gone in the meantime
 }
@@ -442,7 +479,7 @@ export function erase(ids: number[]) {
     if (!row?.trashedAt || row.state === 'erased') continue
     if (row.path) rmSync(join(data.root(), row.path), { force: true })
     rmSync(thumbFile(id), { force: true })
-    data.update([id], { state: 'erased', path: null, trashedAt: 0, favorite: 0, place: '', look: '', quality: 0 })
+    data.update([id], { state: 'erased', path: null, trashedAt: 0, favorite: 0, place: '', look: '', quality: 0, text: null })
     faces.forget([id])
   }
 }
@@ -461,7 +498,7 @@ export async function hide(hash: string) {
     }
     await making.get(thumbFile(row.id))?.catch(() => null)
     rmSync(thumbFile(row.id), { force: true })
-    data.update([row.id], { state: 'protected', path: null, size: 0, mtime: 0, date: 0, width: 0, height: 0, duration: 0, trashedAt: 0, favorite: 0, place: '', look: '', quality: 0, screenshot: 0 })
+    data.update([row.id], { state: 'protected', path: null, size: 0, mtime: 0, date: 0, width: 0, height: 0, duration: 0, trashedAt: 0, favorite: 0, place: '', look: '', quality: 0, screenshot: 0, text: null })
     faces.forget([row.id])
   }
 }
@@ -548,7 +585,7 @@ async function scanNow() {
       const fields = { hash, path, ...f, video: video ? 1 : 0, date: found.date ?? f.mtime, width: found.width, height: found.height, duration: found.duration }
       if (row) {
         rmSync(thumbFile(row.id), { force: true })
-        data.update([row.id], { ...fields, read: 0, state: 'ok' })
+        data.update([row.id], { ...fields, read: 0, text: null, state: 'ok' })
         if (row.hash !== hash) faces.forget([row.id])
       } else data.insert({ ...fields, favorite: 0 })
     } catch (e) {

@@ -38,6 +38,8 @@ data class Media(
     /** Che aspetto ha la foto e quanto è nitida (Cleanup.kt), vuoto finché non la si è guardata. */
     val look: String = "",
     val quality: Float = 0f,
+    /** Cosa c'è scritto nella foto, su una riga sola, per la ricerca. Vuoto anche finché non la si è letta. */
+    val text: String = "",
 ) {
     /** Per le griglie e per lo schermo intero: dal NAS arrivano versioni leggere, non l'originale. */
     val tile: Uri get() = version("thumb")

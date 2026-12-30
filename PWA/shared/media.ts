@@ -27,6 +27,8 @@ export type Item = {
   look: string
   /** How sharp and large it is: only good to choose among similar photos. */
   quality: number
+  /** What is written in the photo, on one line, for the search; "" also until the server has read it. */
+  text: string
 }
 
 export type State = {

@@ -2,7 +2,7 @@
 // The models are PP-OCRv5 mobile by PaddleOCR (Apache 2.0): one finds the lines, the other reads them, in the Latin
 // alphabet. On its own like heic.ts: it keeps the CPU busy for seconds, and the memory goes back when it ends.
 import { readFileSync } from 'node:fs'
-import { availableParallelism } from 'node:os'
+import { availableParallelism, constants, setPriority } from 'node:os'
 import { join } from 'node:path'
 import { buffer } from 'node:stream/consumers'
 import * as ort from 'onnxruntime-web'
@@ -13,6 +13,9 @@ type Point = [number, number]
 /** A line of text: its centre, which way it is read (length 1), how long and how tall it is. */
 type Line = { at: Point; way: Point; long: number; tall: number }
 type Letter = { text: string; at: number; sure: number }
+
+// Nobody is waiting: everything else on the server comes first.
+if (process.argv[2] === 'calm') setPriority(constants.priority.PRIORITY_LOW)
 
 const models = join(import.meta.dirname, 'models')
 // Half of the processors: the server and the rest of the house go on.

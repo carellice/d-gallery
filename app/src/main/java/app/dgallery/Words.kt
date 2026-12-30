@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -42,12 +43,17 @@ class Word(val text: String, val after: String, val corners: List<Offset>) {
 internal fun List<Word>.text(range: IntRange? = null) = (if (range == null) this else slice(range)).joinToString("") { it.text + it.after }.trim()
 
 /** Il testo di una foto, nell'ordine in cui si legge. Il modello sta nell'app: la foto non esce dal telefono. Non va chiamata dal thread principale. */
-internal fun words(photo: Bitmap): List<Word> = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS).use { reader ->
+internal fun words(photo: Bitmap): List<Word> = reader().use { words(photo, it) }
+
+/** Da chiudere. Chi legge molte foto di seguito ne tiene aperto uno solo. */
+internal fun reader() = TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+
+internal fun words(photo: Bitmap, reader: TextRecognizer): List<Word> {
     val blocks = Tasks.await(reader.process(InputImage.fromBitmap(photo, 0))).textBlocks
     // Se il foglio è di traverso o capovolto, le righe arrivano nell'ordine della foto: si rimettono in quello della scritta.
     val turn = blocks.flatMap { it.lines }.groupingBy { (it.angle / 90).roundToInt() and 3 }.eachCount().maxByOrNull { it.value }?.key ?: 0
     fun down(box: Rect?) = if (box == null) 0 else when (turn) { 1 -> -box.centerX(); 2 -> -box.centerY(); 3 -> box.centerX(); else -> 0 }
-    blocks.sortedBy { down(it.boundingBox) }.flatMap { block -> block.lines.sortedBy { down(it.boundingBox) } }
+    return blocks.sortedBy { down(it.boundingBox) }.flatMap { block -> block.lines.sortedBy { down(it.boundingBox) } }
         // Foglie, stoffe e grate a volte sembrano lettere: il lettore stesso ne è poco sicuro.
         .filter { line -> line.confidence >= .5f && line.text.count { it.isLetterOrDigit() } > 1 }
         .flatMap { line ->

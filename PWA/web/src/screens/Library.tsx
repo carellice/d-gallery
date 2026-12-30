@@ -123,7 +123,7 @@ function Header() {
         <>
           <Tool icon="arrow_back" label="Indietro" onClick={back} />
           <div className="grow" style={{ padding: '0 8px' }}>
-            <Field value={query} onChange={(q) => set({ query: q })} icon="search" autoFocus placeholder={route.folder === PLACES ? 'Cerca luogo' : inPeople ? 'Cerca per nome' : shelves ? 'Cerca album' : 'Nome, album, luogo o mese'} />
+            <Field value={query} onChange={(q) => set({ query: q })} icon="search" autoFocus placeholder={route.folder === PLACES ? 'Cerca luogo' : inPeople ? 'Cerca per nome' : shelves ? 'Cerca album' : 'Testo, album, luogo o mese'} />
           </div>
         </>
       ) : (
